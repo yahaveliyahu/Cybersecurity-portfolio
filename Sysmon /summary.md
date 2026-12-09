@@ -323,21 +323,45 @@ Antivirus knows Mimikatz well, but attackers bypass signatures with:
 The include keeps every access **to** `lsass.exe` (it checks `TargetImage`). The exclude drops accesses made **by** `svchost.exe` (it checks `SourceImage`), because svchost accesses LSASS constantly as part of normal Windows work.
 **Weakness:** `condition="image"` checks only the file name, so a fake `svchost.exe` running from Downloads would also be excluded. An exclude with the **full path** (`condition="is"`) closes this gap.
 
-### The Mimikatz Event (<img width="954" height="417" alt="Detecting Mimikatz" src="https://github.com/user-attachments/assets/db856062-40cf-48a7-8212-7db50445d2b1" />
-screenshot)
-- `SourceImage: C:\Users\THM-Threat\Downloads\mimikatz.exe` – an obvious name, running from Downloads.
-- `TargetImage: C:\Windows\system32\lsass.exe` – the real LSASS.
-- **`GrantedAccess: 0x1010`** = `PROCESS_QUERY_LIMITED_INFORMATION` (0x1000) + **`PROCESS_VM_READ`** (0x0010). This means permission to **read the memory** of LSASS, and it is a known Mimikatz pattern.
-- **`CallTrace`** – the chain of function calls that led to the request, in the format `module+offset`. Here it clearly shows `mimikatz.exe`. An `UNKNOWN` entry would mean code running from memory with no file behind it, which is a strong sign of injected code.
-- `SourceProcessGUID` – a unique ID assigned by Sysmon. PIDs are reused by Windows, so the GUID is used to link events (for example to find the Event ID 1 that created this process).
+### The Mimikatz Event 
+<img width="954" height="417" alt="Detecting Mimikatz" src="https://github.com/user-attachments/assets/db856062-40cf-48a7-8212-7db50445d2b1" />
+- `SourceImage: The process that requested access. In this case: C:\Users\THM-Threat\Downloads\mimikatz.exe. Both the name (Mimikatz, with no attempt at disguise) and the location (the Downloads folder, rather than an installation directory like Program Files) are red flags.
+- `TargetImage: The process that was accessed. In this case: C:\Windows\system32\lsass.exe—the legitimate LSASS, located in its proper path. This is the process that holds user authentication credentials in memory.
+- `GrantedAccess` (0x1010): What exactly did Mimikatz request?
+Background: In Windows, a process cannot simply access another process. It must first request access, specifying the actions it intends to perform. If Windows grants the request, the process receives a "handle"—essentially an "entry pass" to the target process—which permits only the authorized actions.
+GrantedAccess shows which permissions were granted to that handle.
+**Why 0x1010?** Every permission in Windows has a fixed numerical value. When requesting multiple permissions together, the values ​​are added up. The number is expressed in hexadecimal.
+  0x1000   PROCESS_QUERY_LIMITED_INFORMATION   ← To obtain basic information about the process. For example, what his name is and when he started.
++ 0x0010   PROCESS_VM_READ                     ← This means permission to **read the memory** of LSASS, and it is a known Mimikatz pattern.
+= 0x1010
+- `CallTrace` (How the request was created) – the chain of function calls that led to the request.
+The format: Each entry is structured as follows: file+offset—for example, `mimikatz.exe+bcbda`:
+The file: The EXE or DLL containing the function.
+The offset: The distance from the beginning of the file in memory—that is, the location of the function within the file.
+Here it clearly shows `mimikatz.exe`. An `UNKNOWN` entry would mean code running from memory with no file behind it, which is a strong sign of injected code.
+- `SourceProcessGUID` Why a PID Isn't Enough
+A PID (Process ID) is a number assigned by Windows to a running process. The issue is that when a process terminates, Windows recycles the number and assigns it to a different process. In a log spanning several hours, the same PID might appear for multiple, distinct processes.
+A GUID (Globally Unique Identifier) ​​is an identifier assigned by Sysmon to each process; it is guaranteed to be unique and never repeats.
+Use Case: Linking events associated with the same process. For example, you can look up the GUID for Mimikatz within Event ID 1 (where it appears in the `ProcessGuid` field) to determine when it was executed, who launched it (`ParentImage`), and the command line used.
 
 Detection with PowerShell:
 ```powershell
 Get-WinEvent -Path <Path to Log> -FilterXPath '*/System/EventID=10 and */EventData/Data[@Name="TargetImage"] and */EventData/Data="C:\Windows\system32\lsass.exe"'
 ```
-This is similar to the rule, but it searches events that were **already logged**, while the Sysmon rule decides what gets logged in the first place. The query has no svchost exclusion, and it compares against the **full path**.
+The command searches the process access event log (Event ID 10) for entries containing the path to LSASS. Here are the differences compared to the Sysmon rule:
+|  | Sysmon Configuration Rule | PowerShell Command |
+|---|---|---|
+| When | During event collection | On an already recorded log |
+| What does he determine? | Determines what gets written to the log | Determines what to display from the existing log |
+| svchost | There is an exclude that filters it out | There is no filtering, so svchost accesses will also be returned |
+| Comparison | `condition="image"`: Filename only (`lsass.exe`) | Full path (`C:\Windows\system32\lsass.exe`) |
 
-Protections against LSASS dumping: **LSA Protection**, **Credential Guard**, and disabling WDigest.
+In other words: if the Sysmon rule did not record an event, the command will not find it, because it does not exist in the log.
+
+Defenses Against Credential Extraction from LSASS
+1. LSA Protection - A setting that runs LSASS as a "Protected Process Light" (PPL). A protected process is one whose memory cannot be read—even by software with administrative privileges—unless that software is signed and approved by Microsoft. Consequently, if Mimikatz attempts to request `PROCESS_VM_READ` access, the request will be denied.
+2. Credential Guard - A mechanism that moves sensitive authentication credentials out of LSASS and into an isolated virtual environment—essentially a "separate, miniature computer" running within the host machine, which the standard operating system cannot access (Virtualization-Based Security). Even if an attacker manages to read the memory of LSASS, the hashes simply are not there.
+3. Disabling WDigest - When WDigest is enabled (`UseLogonCredential = 1`), Windows stores passwords in plaintext within the LSASS memory. When it is disabled, Mimikatz will, at most, find hashes rather than the actual passwords.
 
 ---
 
