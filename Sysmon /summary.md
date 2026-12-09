@@ -334,18 +334,19 @@ GrantedAccess shows which permissions were granted to that handle.
 
 **Why 0x1010?** Every permission in Windows has a fixed numerical value. When requesting multiple permissions together, the values ​​are added up. The number is expressed in hexadecimal. 
 
-  0x1000   PROCESS_QUERY_LIMITED_INFORMATION   ← To obtain basic information about the process. For example, what his name is and when he started.
-  
-+ 0x0010   PROCESS_VM_READ                     ← This means permission to **read the memory** of LSASS, and it is a known Mimikatz pattern.
-  
-= 0x1010
+```
+  0x1000   PROCESS_QUERY_LIMITED_INFORMATION   ←  Obtain basic information about the process. For example, what his name is and when he started.
++ 0x0010   PROCESS_VM_READ                     ←  This means permission to **read the memory** of LSASS, and it is a known Mimikatz pattern.
+--------
+  0x1010
+```
 
 - `CallTrace` (How the request was created): the chain of function calls that led to the request.
 The format: Each entry is structured as follows: file+offset—for example, `mimikatz.exe+bcbda`:
 The file: The EXE or DLL containing the function.
 The offset: The distance from the beginning of the file in memory—that is, the location of the function within the file.
 Here it clearly shows `mimikatz.exe`. An `UNKNOWN` entry would mean code running from memory with no file behind it, which is a strong sign of injected code.
-- `SourceProcessGUID` Why a PID Isn't Enough:
+- `SourceProcessGUID` Why a PID Isn't Enough:\
 A PID (Process ID) is a number assigned by Windows to a running process. The issue is that when a process terminates, Windows recycles the number and assigns it to a different process. In a log spanning several hours, the same PID might appear for multiple, distinct processes.\
 A GUID (Globally Unique Identifier) ​​is an identifier assigned by Sysmon to each process; it is guaranteed to be unique and never repeats.
 Use Case: Linking events associated with the same process. For example, you can look up the GUID for Mimikatz within Event ID 1 (where it appears in the `ProcessGuid` field) to determine when it was executed, who launched it (`ParentImage`), and the command line used.
