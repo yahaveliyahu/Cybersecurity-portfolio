@@ -335,10 +335,10 @@ GrantedAccess shows which permissions were granted to that handle.
 **Why 0x1010?** Every permission in Windows has a fixed numerical value. When requesting multiple permissions together, the values ​​are added up. The number is expressed in hexadecimal. 
 
 ```
-  0x1000   PROCESS_QUERY_LIMITED_INFORMATION   ←  Obtain basic information about the process. For example, what his name is and when he started.
-+ 0x0010   PROCESS_VM_READ                     ←  This means permission to **read the memory** of LSASS, and it is a known Mimikatz pattern.
+  0x1000   PROCESS_QUERY_LIMITED_INFORMATION   ←  Obtain basic information about the process (for example, its name and start time)
++ 0x0010   PROCESS_VM_READ                     ←  Read the memory of the process (the dangerous one: this is how Mimikatz reads LSASS)
 --------
-  0x1010
+  0x1010                                       ←  Both permissions together: a known Mimikatz pattern
 ```
 
 - `CallTrace` (How the request was created): the chain of function calls that led to the request.
