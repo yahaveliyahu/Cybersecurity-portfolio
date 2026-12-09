@@ -326,8 +326,8 @@ The include keeps every access **to** `lsass.exe` (it checks `TargetImage`). The
 ### The Mimikatz Event 
 <img width="954" height="417" alt="Detecting Mimikatz" src="https://github.com/user-attachments/assets/db856062-40cf-48a7-8212-7db50445d2b1" />
 
-- `SourceImage: The process that requested access. In this case: C:\Users\THM-Threat\Downloads\mimikatz.exe. Both the name (Mimikatz, with no attempt at disguise) and the location (the Downloads folder, rather than an installation directory like Program Files) are red flags. 
-- `TargetImage: The process that was accessed. In this case: C:\Windows\system32\lsass.exe—the legitimate LSASS, located in its proper path. This is the process that holds user authentication credentials in memory.
+- `SourceImage`: The process that requested access. In this case: C:\Users\THM-Threat\Downloads\mimikatz.exe. Both the name (Mimikatz, with no attempt at disguise) and the location (the Downloads folder, rather than an installation directory like Program Files) are red flags. 
+- `TargetImage`: The process that was accessed. In this case: C:\Windows\system32\lsass.exe—the legitimate LSASS, located in its proper path. This is the process that holds user authentication credentials in memory.
 - `GrantedAccess` (0x1010): What exactly did Mimikatz request?
 Background: In Windows, a process cannot simply access another process. It must first request access, specifying the actions it intends to perform. If Windows grants the request, the process receives a "handle"—essentially an "entry pass" to the target process—which permits only the authorized actions.
 GrantedAccess shows which permissions were granted to that handle.
