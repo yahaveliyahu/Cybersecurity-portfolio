@@ -1,0 +1,617 @@
+# Sysmon – Summary
+
+## Overview
+In this room, I learned how to use **Sysmon (System Monitor)** to monitor Windows endpoints and hunt for malicious activity.
+I learned how Sysmon works, how its configuration files decide what gets logged, and how to filter the logs with **Event Viewer** and **PowerShell (`Get-WinEvent` + XPath)**.
+
+I then used these skills to hunt real attack techniques in event logs: **Metasploit**, **Mimikatz**, **RATs and C2 beacons**, **persistence**, and **evasion techniques** (Alternate Data Streams and process injection).
+The room ended with four practical investigations, where I traced attacks from a malicious USB device all the way to an **Empire C2** server.
+
+The main idea of the room: attackers can change how their tools *look*, but not what they *do*. Sysmon lets a defender detect the **behaviour**.
+
+---
+
+## Introduction
+Sysmon is a free tool from the **Microsoft Sysinternals** suite. Sysinternals is a collection of Windows tools for monitoring and troubleshooting, such as Process Explorer, Process Monitor, Autoruns, TCPView, PsExec, Strings, and Sysmon.
+
+Sysmon is similar to the regular **Windows Event Logs**, but it records much more detail and gives granular control over what is logged.
+
+---
+
+## Sysmon Overview
+
+### What Sysmon Is
+Sysmon is a **Windows service** plus a **device driver**. Once installed, it stays active across reboots and writes detailed events to the Windows Event Log, such as process creation, network connections, file creation, and registry changes.
+
+In a real organisation, Sysmon events are usually forwarded to a **SIEM** (for example Splunk, Microsoft Sentinel, or Elastic), which collects logs from all machines and lets analysts search them and create alerts. In this room, I viewed the events directly on the endpoint.
+
+Sysmon events are stored in:
+```
+Applications and Services Logs/Microsoft/Windows/Sysmon/Operational
+```
+
+### The Configuration File
+Sysmon needs an **XML configuration file** that tells it which events to log and which to ignore.
+The same `Sysmon.exe` binary behaves very differently depending on the config file.
+
+Two well-known public configs were used in the room:
+- **SwiftOnSecurity sysmon-config** – the most popular baseline config. It is built mainly on **exclude** rules (log almost everything, filter out known noise) and is full of comments that explain each rule.
+- **ION-Storm sysmon-config** – a **fork** (an independent copy that was developed further) of the SwiftOnSecurity config. It uses many **include** rules to hunt for specific attack techniques (a more "proactive" approach).
+
+### Include vs Exclude
+| | **Exclude** | **Include** |
+|---|---|---|
+| Default | Log everything | Log nothing |
+| Rule meaning | Drop what matches | Keep only what matches |
+| Advantage | Hard to miss new or unknown attacks | Less noise, every event is interesting |
+| Disadvantage | More noise and higher SIEM cost | Anything not predicted is never logged |
+
+Both approaches can miss attacks: with **exclude** an attack may be buried in noise, and with **include** it may never be recorded. Many organisations combine them, for example exclude for process creation and include for high-volume events such as network connections.
+
+### Anatomy of a Rule (Event ID 1 example)
+```xml
+<RuleGroup name="" groupRelation="or">
+    <ProcessCreate onmatch="exclude">
+        <CommandLine condition="is">C:\Windows\system32\svchost.exe -k appmodel -p -s camsvc</CommandLine>
+    </ProcessCreate>
+</RuleGroup>
+```
+- **`RuleGroup`** – a wrapper for a group of conditions.
+- **`groupRelation`** – how the conditions inside are combined: `or` (one condition is enough) or `and` (all conditions must match). This matters when there are several conditions on **different fields**. Two conditions on the **same field** (for example two `DestinationPort` values) must use `or`, because one event has only one value in that field.
+- **The event tag** (`ProcessCreate`, `NetworkConnect`, ...) – every tag maps to a fixed Event ID defined by Sysmon itself (for example `NetworkConnect` = Event ID 3). The full mapping can be printed with `Sysmon.exe -s`, which prints the schema.
+- **`onmatch`** – `include` keeps what matches, `exclude` drops what matches.
+- **`condition`** – how to compare: `is` (exact match), `contains`, `begin with`, `end with`, and `image`. The condition `image` compares only the **file name at the end of the path** (for example `lsass.exe` matches `C:\Windows\System32\lsass.exe`).
+- **`name`** – a label that is copied into the **`RuleName`** field of the logged event (for example `name="Alert,Metasploit"` or a MITRE ATT&CK ID such as `T1484`). It helps analysts and the SIEM understand why the event was logged, but it does **not** affect the matching.
+
+**Include and exclude together:** when both exist for the same Event ID, an event is logged only if it **matches the include AND does not match the exclude**. The exclude always wins, and the order in which the rules are written in the file does not matter.
+
+### The Event IDs Covered in This Task
+
+**Event ID 1 – Process Creation** (`ProcessCreate`)
+
+```xml
+	<ProcessCreate onmatch="exclude">
+	 	<CommandLine condition="is">C:\Windows\system32\svchost.exe -k appmodel -p -s camsvc</CommandLine>
+```
+
+Logs every new process with its `Image` (the executable path) and `CommandLine` (Where the commands and parameters are recorded).
+Used to find known malicious tools and **Masquerading** (malware named like a legitimate process, for example `scvhost.exe` instead of `svchost.exe`).
+The example rule excludes one specific, legitimate `svchost.exe` instance: `svchost` (Service Host) runs Windows services, `-k appmodel` is the service group, `-p` enables process mitigation policies, and `-s camsvc` runs only the Capability Access Manager service (the service that controls app access to the camera and microphone).
+Note: the course says this rule excludes `svchost.exe`, but it only excludes **this exact command line**. Every other `svchost.exe` instance is still logged. A specific exclude is safer, because a broad one could hide malware that pretends to be `svchost.exe`.
+
+**Event ID 3 – Network Connection** (`NetworkConnect`)
+
+```xml
+<NetworkConnect onmatch="include">
+	 	<Image condition="image">nmap.exe</Image>
+	 	<DestinationPort name="Alert,Metasploit" condition="is">4444</DestinationPort>
+```
+
+Logs connections created by processes on the machine: `Image`, source and destination IP, ports, hostname, and `Initiated` (who started the connection).
+The example rule includes connections made by **`nmap.exe`** (a network scanner used for reconnaissance) **or** to destination port **4444** (the default Metasploit listener port).
+Corrections to the course text: the rule does not detect "files transmitted over open ports" or "open ports". It logs **connections created by nmap.exe** and **connections whose destination port is 4444**.
+Weakness: renaming `nmap.exe` or choosing a different port (for example 443) bypasses the rule.
+
+**Event ID 7 – Image Loaded** (`ImageLoad`)
+
+```xml
+<ImageLoad onmatch="include">
+	 	<ImageLoaded condition="contains">\Temp\</ImageLoaded>
+```
+
+Logs every DLL loaded by a process. A **DLL** is a library of code that programs load at runtime, and the code runs inside the process that loaded it.
+It helps detect:
+- **DLL Injection** – forcing another process to load a malicious DLL.
+- **DLL Hijacking** – placing a malicious DLL with the name of a legitimate one in a folder that Windows searches first (the **DLL Search Order**). A related variant is **DLL Side-Loading**.
+
+This event creates a **very high system load**, because every process loads dozens of DLLs, so it is used with focused include rules. The example logs DLLs loaded from a path containing `\Temp\`, because legitimate programs rarely load DLLs from Temp folders, and any user can write there.
+Useful fields: `Signed` and `Signature` (whether the DLL has a valid **digital signature** and who signed it).
+
+**Event ID 8 – CreateRemoteThread** (`CreateRemoteThread`)
+
+```xml
+<CreateRemoteThread onmatch="include">
+	 	<StartAddress name="Alert,Cobalt Strike" condition="end with">0B80</StartAddress>
+	 	<SourceImage condition="contains">\</SourceImage>
+```
+
+Logs a process creating a **thread inside another process**. This is a classic **Process Injection** method: the malicious code then runs disguised as a legitimate process.
+Fields: `SourceImage` (the injector), `TargetImage` (the victim), `StartAddress`, `StartModule`, `StartFunction`.
+- The rule `StartAddress end with 0B80` detects the default **Cobalt Strike Beacon**. **ASLR** (Address Space Layout Randomization) randomises only the base address, and base addresses are always "round", so the code offset keeps the last digits of the address constant.
+
+**Event ID 11 – File Created** (`FileCreate`)
+
+```xml
+<FileCreate onmatch="include">
+	 	<TargetFilename name="Alert,Ransomware" condition="contains">HELP_TO_SAVE_FILES</TargetFilename>
+```
+
+Logs files that are created or overwritten (`TargetFilename`, `Image`).
+The example detects **ransomware**: ransomware encrypts files and leaves a **ransom note** with a fixed name (here `HELP_TO_SAVE_FILES`) in every folder it encrypted. The alert cannot save the encrypted machine, but it allows the SOC to **isolate** it before the ransomware spreads to other machines and network shares.
+I also learned other ransomware signs: deletion of **Shadow Copies** (`vssadmin delete shadows /all /quiet`, visible in Event ID 1), mass file renaming with new extensions, and ransomware types (crypto, locker, double extortion, RaaS, and wipers disguised as ransomware).
+Note: "signatures" in the course text here means known patterns such as file names, not digital signatures.
+
+**Event ID 12 / 13 / 14 – Registry Event** (`RegistryEvent`)
+
+```xml
+<RegistryEvent onmatch="include">
+	 	<TargetObject name="T1484" condition="contains">Windows\System\Scripts</TargetObject>
+```
+
+One config tag covers three Event IDs: **12** = create or delete a key or value, **13** = set a value, **14** = rename. The `EventType` field (`CreateKey`, `DeleteKey`, `SetValue`, `RenameKey`) can be used to target only one of them.
+Fields: `TargetObject` (the full registry path), `Details` (the data written, in Event ID 13), and `Image`.
+The **Registry** is the Windows settings database. `HKLM` holds machine-wide settings and `HKCU` holds settings of the current user. A **hive** is a part of the Registry stored as a file on disk, for example `SAM`, `SYSTEM`, `SOFTWARE`, `SECURITY`, and `NTUSER.DAT`.
+Malicious uses: **persistence** (for example `Run` keys) and **credential abuse** (for example setting `WDigest\UseLogonCredential = 1`, which makes Windows keep plaintext passwords in LSASS memory).
+The example rule (`Windows\System\Scripts`, tagged **T1484 – Domain Policy Modification**) detects changes to **Group Policy scripts**, which run automatically at startup, shutdown, logon, and logoff, possibly on every machine in the domain.
+Note: the Registry has **keys**, not directories, and the script files themselves are on disk. The Registry only stores which script runs.
+
+**Event ID 15 – FileCreateStreamHash** (`FileCreateStreamHash`)
+
+```xml
+<FileCreateStreamHash onmatch="include">
+	 	<TargetFilename condition="end with">.hta</TargetFilename>
+```
+  
+Logs the creation of an **Alternate Data Stream (ADS)** and records a **hash** of the content (explained in detail in the Detecting Evasion Techniques task).
+In the example, `end with .hta` matches files ending with `.hta`. **HTA** (HTML Application) is an HTML file that runs as a program through `mshta.exe`, **without a sandbox**, with the user's full permissions, which makes it a common phishing payload.
+
+**Event ID 22 – DNS Event** (`DnsQuery`)
+
+```xml
+<DnsQuery onmatch="exclude">
+	 	<QueryName condition="end with">.microsoft.com</QueryName>
+```
+
+Logs every DNS query (`QueryName`, `QueryResults`, `Image`). Unlike DNS server logs, Sysmon shows **which process** made the query.
+Because it is very noisy, the common approach is **exclude**: remove trusted domains, then look for anomalies. The example excludes names that end with `.microsoft.com`. The leading dot prevents a bypass such as `evilmicrosoft.com`.
+DNS anomalies to look for:
+- **DGA** – random-looking domain names generated by an algorithm.
+- **DNS Tunneling** – data hidden inside very long subdomains.
+- **Beaconing** – repeated queries at regular intervals.
+
+Limitations: every exclude is a **blind spot**, and queries that bypass the Windows DNS client (for example **DNS over HTTPS**) are not logged.
+
+---
+
+## Sysmon Event ID Reference Table
+
+| Event ID | Config tag | What it logs | Key fields | What to hunt for | Volume / typical approach |
+|---|---|---|---|---|---|
+| 1 | `ProcessCreate` | Process creation | `Image`, `CommandLine`, `ParentImage`, `ParentCommandLine`, `User`, `Hashes`, `ProcessGuid`, `ParentProcessGuid` | Programs running from Temp/Downloads, masquerading, LOLBins (`mshta`, `rundll32` with no parameters), `powershell -enc`, `vssadmin delete shadows` | Medium–high / exclude | 
+| 3 | `NetworkConnect` | Network connection | `Image`, `Protocol`, `Initiated`, `SourceIp`, `DestinationIp`, `DestinationHostname`, `DestinationPort` | Reverse shells and C2 (port 4444, back connect ports), processes that should not use the network (Notepad, mshta) | Very high / include |
+| 5 | `ProcessTerminate` | Process terminated | `Image`, `ProcessGuid`, `ProcessId` | How long a process ran, processes that exit right after a suspicious action | High / include or off |
+| 6 | `DriverLoad` | Driver loaded into the kernel | `ImageLoaded`, `Hashes`, `Signed`, `Signature`, `SignatureStatus` | Unsigned or badly signed drivers, rootkits | Low / exclude |
+| 7 | `ImageLoad` | DLL loaded by a process | `Image`, `ImageLoaded`, `Hashes`, `Signed`, `Signature` | DLL injection, DLL hijacking, DLLs from Temp, unsigned DLLs | Very high, heavy system load / include |
+| 8 | `CreateRemoteThread` | Thread created inside another process | `SourceImage`, `TargetImage`, `NewThreadId`, `StartAddress`, `StartModule`, `StartFunction` | Process injection: empty `StartModule`, "round" address, address ending in `0B80` (Cobalt Strike) | Low / exclude |
+| 9 | `RawAccessRead` | Raw disk read, bypassing the file system | `Image`, `Device` | Copying locked files (SAM, `NTDS.dit`) | Low / exclude |
+| 10 | `ProcessAccess` | Process opened access to another process | `SourceImage`, `TargetImage`, `GrantedAccess`, `CallTrace` | Credential dumping (access to `lsass.exe`, `GrantedAccess` such as `0x1010`), `UNKNOWN` in CallTrace | Very high / include |
+| 11 | `FileCreate` | File created or overwritten | `Image`, `TargetFilename`, `CreationUtcTime` | Ransom notes, files in the Startup folder, executables in Temp, LSASS dump files | High / include |
+| 12 | `RegistryEvent` | Registry key or value created or deleted | `EventType`, `Image`, `TargetObject` | Persistence keys being created | Very high / include |
+| 13 | `RegistryEvent` | Registry value set | `EventType`, `Image`, `TargetObject`, `Details` | Values in `Run` keys, WDigest enabled, Group Policy scripts | Very high / include |
+| 14 | `RegistryEvent` | Registry key or value renamed | `EventType`, `Image`, `TargetObject`, `NewName` | Hiding changes by renaming | Low / include |
+| 15 | `FileCreateStreamHash` | Alternate Data Stream created | `Image`, `TargetFilename`, `Hash`, `Contents` | Hidden ADS (stream name other than `Zone.Identifier`), downloads (Mark of the Web) | Medium / include |
+| 17 | `PipeEvent` | Named pipe created | `Image`, `PipeName` | Known pipe names of attack tools (e.g. Cobalt Strike) | Medium / include |
+| 18 | `PipeEvent` | Named pipe connected | `Image`, `PipeName` | Lateral movement over pipes (e.g. PsExec) | Medium / include |
+| 19 | `WmiEvent` | WMI filter (a condition) | `Operation`, `User`, `Name`, `Query` | WMI persistence: "when something happens..." | Low / all events |
+| 20 | `WmiEvent` | WMI consumer (an action) | `Operation`, `User`, `Name`, `Type`, `Destination` | "...run the malware" | Low / all events |
+| 21 | `WmiEvent` | WMI binding (filter linked to consumer) | `Operation`, `User`, `Consumer`, `Filter` | Completing a WMI persistence mechanism | Low / all events |
+| 22 | `DnsQuery` | DNS query | `Image`, `QueryName`, `QueryStatus`, `QueryResults` | DGA, DNS tunneling, beaconing, C2 domains | Very high / exclude |
+| 255 | none | Internal Sysmon error | `ID`, `Description` | Sysmon not working properly, events possibly missing | Very low / always logged |
+
+**Terms from the table:**
+- **Volume** shows how many events appear on a normal machine, which usually decides between include and exclude.
+- **Rootkit** – malware installed as a kernel driver that hides processes, files, and connections.
+- **Named Pipe** – a named channel for communication between processes, locally or across the network.
+- **WMI** (Windows Management Instrumentation) – a built-in management system that can define "when X happens, do Y". Filter = the condition, Consumer = the action, Binding = the link between them.
+- **Shredding** – overwriting a file before deleting it, so it cannot be recovered.
+- **255** cannot be filtered, because they concern Sysmon itself.
+
+---
+
+## Installing and Preparing Sysmon
+Sysmon can be downloaded as a single binary, as part of the full **Sysinternals Suite**, or with the PowerShell command `Download-SysInternalsTools C:\Sysinternals`.
+
+Installation (from an **Administrator** prompt):
+```
+Sysmon.exe -accepteula -i ..\Configurations\swift.xml
+```
+- `-accepteula` – accepts the End User License Agreement automatically (useful for silent installation on many machines).
+- `-i` – install, using the config file that follows.
+- `..\Configurations\swift.xml` – a **relative path**: `..` goes up one folder, to the SwiftOnSecurity config.
+
+What the output showed:
+- **Schema version** – the config was written for schema 4.10, and the installed Sysmon supports 4.40. Older schemas are accepted, but a newer schema than the binary supports would fail.
+- **Configuration file validated** – the XML is valid.
+- **Sysmon installed / SysmonDrv installed** – Sysmon has two parts: **SysmonDrv**, a driver that runs in the **kernel** and collects events at the lowest level, and the **Sysmon service**, which filters events according to the config and writes them to the Event Log.
+
+---
+
+## Cutting out the Noise
+
+### Sysmon "Best Practices"
+- **Exclude > Include** – prioritise excluding known noise, so crucial events are not missed.
+- **The CLI gives more control** – `Get-WinEvent` and `wevtutil.exe` allow more granular filtering than the GUI.
+
+### Filtering in Event Viewer
+- Open a saved log: **Action → Open Saved Log...** (`.evtx` is the Windows event log file format).
+- Filter: **Filter Current Log...**, mainly by Event ID. Several IDs can be separated by commas (for example `12,13`).
+- The **Date and Time** column shows **local time**. The **UTC** time appears only in the **Details** tab (`UtcTime` field). UTC is the global reference time, which SOC teams use to build one timeline from machines in different time zones.
+- **Friendly View** shows the fields as a tree, and **XML View** shows the raw XML.
+
+### Filtering with PowerShell and XPath
+Every event is stored as XML:
+```
+Event
+├── System
+│   └── EventID = 3
+└── EventData
+    ├── Data (Name="Image")
+    └── Data (Name="DestinationPort") = 4444
+```
+**XPath** navigates this structure like a folder path:
+- Filter by Event ID: `*/System/EventID=<ID>`
+- Filter by field name: `*/EventData/Data[@Name="<Name>"]`
+- Filter by data: `*/EventData/Data=<Data>`
+
+In XPath, `*` means any element, `/` means "go inside", `[ ]` is a condition, and `@` marks an attribute.
+
+```powershell
+Get-WinEvent -Path <Path to Log> -FilterXPath '*/System/EventID=3 and */EventData/Data[@Name="DestinationPort"] and */EventData/Data=4444'
+```
+- `Get-WinEvent` – a PowerShell cmdlet that reads Windows event logs.
+- `-Path` – reads a saved log file instead of the live log.
+- `-FilterXPath` – returns only events that match the query.
+
+**An important detail I learned:** in this query, the second and third conditions are **not linked**. The second only checks that a `DestinationPort` field exists, and the third matches **any** field equal to 4444 (for example `SourcePort`). The precise form is:
+```
+*/EventData/Data[@Name="DestinationPort"]=4444
+```
+
+Useful additions:
+- `| Format-List` – shows every field without truncation (the `Message` column is cut with `...` in the table view).
+- `-Oldest` – returns events from oldest to newest (the default is newest first).
+- `| Measure-Object` – counts the results. The other output rows (`Average`, `Sum`, `Maximum`, `Minimum`) stay empty unless `-Property` and the matching switches are used.
+
+---
+
+## Hunting Metasploit
+**Metasploit** is an exploitation framework for penetration testing and red teams.
+- **Exploit** – code that abuses a vulnerability.
+- **Payload** – the code that runs after the exploit succeeds.
+- **Meterpreter** – Metasploit's advanced payload. It runs **in memory**, uses **encrypted** communication, and offers commands such as `sysinfo`, `getuid`, `hashdump`, `screenshot`, `upload`/`download`, and `migrate` (moving into another process through injection).
+- **MSFVenom** – the Metasploit tool that generates standalone payload files.
+
+"Connect back" means a **Reverse Shell**: the victim connects **out** to the attacker's **listener**, because firewalls usually block incoming connections but allow outgoing ones.
+
+Hunting rule (modified ION-Storm config):
+```xml
+<NetworkConnect onmatch="include">
+    <DestinationPort condition="is">4444</DestinationPort>
+    <DestinationPort condition="is">5555</DestinationPort>
+</NetworkConnect>
+```
+Port **4444** is the Metasploit default, and **5555** is a common alternative (it is also the default port of Android ADB (It is a Google command-line tool that allows you to communicate with an Android device from your computer), so it can appear legitimately).
+
+The same method also applies to **RATs** (Remote Access Trojans) and **C2 beacons**:
+- A **beacon** is malware that wakes up periodically and asks the C2 server for commands.
+- **Jitter** is randomness added to the interval, so the pattern is harder to detect.
+
+---
+
+## Detecting Mimikatz
+**LSASS** (`lsass.exe`, in `C:\Windows\System32\`) handles authentication on Windows. Because of **SSO** (Single Sign-On), it keeps credential material **in memory**: NTLM hashes, Kerberos tickets, and sometimes plaintext passwords (when WDigest is enabled). This includes the credentials of administrators who logged on to the machine.
+- **SAM** – the hive on disk with the hashes of **local** users.
+- **NTDS.dit** – the file on the Domain Controller with the hashes of **all domain users**.
+
+**Mimikatz** is an open-source tool that extracts credentials from LSASS and SAM, and supports Pass-the-Hash, Pass-the-Ticket, and Golden Ticket attacks. It needs **administrator rights** (for example `privilege::debug` followed by `sekurlsa::logonpasswords`). In MITRE ATT&CK, LSASS credential dumping is **T1003.001**, and Mimikatz itself is software **S0002**.
+
+Antivirus knows Mimikatz well, but attackers bypass signatures with:
+- **Obfuscation** – changing how the code looks without changing what it does (string splitting, Base64 encoding, packers, recompiling the open-source code).
+- **Droppers** – innocent-looking programs that carry a hidden payload and "drop" it onto the machine. A **downloader** is similar but fetches the payload from the internet.
+
+### Detection Rules
+- Simple: `FileCreate` with `TargetFileName contains mimikatz` (easy to bypass by renaming the file).
+- Behaviour-based: **Event ID 10 – ProcessAccess**, which logs a process opening a **handle** to another process:
+```xml
+<ProcessAccess onmatch="exclude">
+    <SourceImage condition="image">svchost.exe</SourceImage>
+</ProcessAccess>
+<ProcessAccess onmatch="include">
+    <TargetImage condition="image">lsass.exe</TargetImage>
+</ProcessAccess>
+```
+The include keeps every access **to** `lsass.exe` (it checks `TargetImage`). The exclude drops accesses made **by** `svchost.exe` (it checks `SourceImage`), because svchost accesses LSASS constantly as part of normal Windows work.
+**Weakness:** `condition="image"` checks only the file name, so a fake `svchost.exe` running from Downloads would also be excluded. An exclude with the **full path** (`condition="is"`) closes this gap.
+
+### The Mimikatz Event (<img width="954" height="417" alt="Detecting Mimikatz" src="https://github.com/user-attachments/assets/db856062-40cf-48a7-8212-7db50445d2b1" />
+screenshot)
+- `SourceImage: C:\Users\THM-Threat\Downloads\mimikatz.exe` – an obvious name, running from Downloads.
+- `TargetImage: C:\Windows\system32\lsass.exe` – the real LSASS.
+- **`GrantedAccess: 0x1010`** = `PROCESS_QUERY_LIMITED_INFORMATION` (0x1000) + **`PROCESS_VM_READ`** (0x0010). This means permission to **read the memory** of LSASS, and it is a known Mimikatz pattern.
+- **`CallTrace`** – the chain of function calls that led to the request, in the format `module+offset`. Here it clearly shows `mimikatz.exe`. An `UNKNOWN` entry would mean code running from memory with no file behind it, which is a strong sign of injected code.
+- `SourceProcessGUID` – a unique ID assigned by Sysmon. PIDs are reused by Windows, so the GUID is used to link events (for example to find the Event ID 1 that created this process).
+
+Detection with PowerShell:
+```powershell
+Get-WinEvent -Path <Path to Log> -FilterXPath '*/System/EventID=10 and */EventData/Data[@Name="TargetImage"] and */EventData/Data="C:\Windows\system32\lsass.exe"'
+```
+This is similar to the rule, but it searches events that were **already logged**, while the Sysmon rule decides what gets logged in the first place. The query has no svchost exclusion, and it compares against the **full path**.
+
+Protections against LSASS dumping: **LSA Protection**, **Credential Guard**, and disabling WDigest.
+
+---
+
+## Task: Hunting Malware
+**RATs** (Remote Access Trojans) give the attacker full remote control: running commands, transferring files, taking screenshots, and keylogging. Examples from the room: **Xeexe** and **Quasar**; other well-known examples are njRAT and DarkComet.
+
+Legitimate remote administration tools such as **TeamViewer** and **AnyDesk** do similar things technically and are also abused (for example in tech support scams), because they are signed and connect to trusted vendor servers.
+
+### Hypothesis-Based Hunting
+Threat hunting is proactive searching that assumes the network is already breached (**Assume Breach**). **Hypothesis-based hunting** starts from a specific, testable guess about attacker behaviour, for example "an attacker is dumping LSASS". The process:
+1. Form the hypothesis.
+2. Define what it would look like in the logs.
+3. Search.
+4. Analyse the results.
+5. Conclude (confirmed or refuted).
+6. Turn the findings into a permanent detection rule.
+
+Other hunting approaches: **IOC-based** (searching for known hashes, IPs, and domains) and **data-driven / anomaly-based** (searching the data for outliers).
+
+### Back Connect Ports
+The **Malware Back Connect Ports** spreadsheet lists destination ports that malware uses to connect back to the attacker. Its columns:
+- `Level` – high, medium, or low suspicion.
+- `False Positive Condition` – legitimate uses of the port.
+- `Positive Condition` – the malware known to use it.
+- Links to **Hybrid Analysis** (an online sandbox) and **SpeedGuide** (a port database).
+
+Examples: 4444 = Metasploit, 1604 = DarkComet RAT (but also the Citrix ICA Browser), 1034 = various trojans (but also the old ActiveSync).
+
+ION-Storm rule:
+```xml
+<NetworkConnect onmatch="include">
+    <DestinationPort condition="is">1034</DestinationPort>
+    <DestinationPort condition="is">1604</DestinationPort>
+</NetworkConnect>
+<NetworkConnect onmatch="exclude">
+    <Image condition="image">OneDrive.exe</Image>
+</NetworkConnect>
+```
+This logs connections to ports 1034 and 1604, except those made by a process named `OneDrive.exe`. Like the svchost rule, a fake `OneDrive.exe` would also be excluded.
+
+**Port 53 warning:** the ION-Storm config excludes port **53** (DNS) to reduce noise. Attackers use port 53 exactly because firewalls allow it, so a reverse shell on port 53 would not appear in Event ID 3 (excluded) or in Event ID 22 (it is not a real DNS query). Never use a config blindly.
+
+### The RAT Event (screenshot)
+`bigbadrat.exe` ran from `Downloads` as `THM\THM-Threat` on **`THM-SOC-DC01.thm.soc`**. The name suggests a **Domain Controller**, the server that runs Active Directory and holds `NTDS.dit`, which is the most sensitive server in a domain.
+
+The RAT made an **outgoing** TCP connection (`Initiated: true`) from `10.10.98.207` to `10.13.4.34` on port **8080**. The destination hostname `ip-10-13-4-34.eu-west-1.compute.internal` is an internal AWS name.
+
+Port 8080 is a common legitimate port that is **not** in the spreadsheet, which is a good example of why port-based rules can be bypassed and why exclusions must be chosen carefully.
+
+Other fields I learned:
+- **`SourcePort`** is a random **ephemeral port** chosen by Windows for the outgoing connection, so it is not important in an investigation.
+- `10.x.x.x` is a **private IP** range.
+
+The PowerShell search for port 8080 returned five connections about **every 4 seconds** (4:44:20 → 4:44:35), which is a **beaconing** pattern.
+
+---
+
+## Task: Hunting Persistence
+**Persistence** means keeping access to a machine after a reboot.
+
+### Startup Folder (Event ID 11)
+```xml
+<FileCreate onmatch="include">
+    <TargetFilename name="T1023" condition="contains">\Start Menu</TargetFilename>
+    <TargetFilename name="T1165" condition="contains">\Startup\</TargetFilename>
+</FileCreate>
+```
+- Everything in the **Startup** folder (`...\Start Menu\Programs\Startup\`) runs automatically when the user logs on. The per-user folder needs no admin rights.
+- The **Start Menu** holds `.lnk` shortcuts, which attackers can modify to run malware before the real program (**Shortcut Modification**).
+- The Startup folder is inside the Start Menu, so files in Startup match **both** conditions.
+- `T1023` and `T1165` are **old MITRE ATT&CK IDs**. T1023 (Shortcut Modification) is now **T1547.009**. T1165 was a **macOS** technique ("Startup Items", now T1037.005), so it is a mislabel here. The correct ID for the Windows Startup folder is **T1547.001** (formerly T1060). The `name` attribute is only a label, so the rule still works, but the label can mislead an analyst.
+
+Screenshot from `T1023.evtx`: `persist.exe` was created in `C:\Users\THM-Threat\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\` by `notepad.exe`, tagged `RuleName: T1023`. Filtering by **RuleName** makes these events easy to find.
+
+False positives: legitimate installers also create Start Menu shortcuts and Startup entries. The `Image` field shows which process created the file.
+
+### Registry Run Keys (Event IDs 12/13/14)
+```xml
+<RegistryEvent onmatch="include">
+    <TargetObject name="T1060,RunKey" condition="contains">CurrentVersion\Run</TargetObject>
+    <TargetObject name="T1484" condition="contains">Group Policy\Scripts</TargetObject>
+    <TargetObject name="T1060" condition="contains">CurrentVersion\Windows\Run</TargetObject>
+</RegistryEvent>
+```
+- `CurrentVersion\Run` – the classic autostart keys (`HKCU` for the current user without admin rights, `HKLM` for all users). Because the condition is `contains`, it also matches **`RunOnce`**.
+- `Group Policy\Scripts` – startup, shutdown, logon, and logoff scripts.
+- `CurrentVersion\Windows\Run` – an old, less-known autostart value under `Windows NT\CurrentVersion\Windows`.
+- In Sysmon logs, user keys often appear as `HKU\<SID>\...`. A **SID** is the unique identifier of a user, so `contains` is a good fit.
+
+In `T1060.evtx`, the value `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Persistence` was set to `%windir%\System32\malicious.exe`.
+The **Registry Editor** screenshot showed it next to the legitimate `SecurityHealth` value:
+- `REG_EXPAND_SZ` is a string type that can contain environment variables.
+- `%windir%` expands to `C:\Windows`.
+
+To investigate, check the `Image` (who wrote the value), the `Details` (which program will run), the Registry itself, and the file location. The course links this technique to **T1112** (Modify Registry).
+
+---
+
+## Task: Detecting Evasion Techniques
+Evasion techniques include Alternate Data Streams, injection, masquerading, packing and compression, recompiling, obfuscation, and anti-reversing. This task focused on **ADS** and **injection** (MITRE **T1564.004** and **T1055**).
+
+### Alternate Data Streams (Event ID 15)
+In **NTFS**, a file can have more than one data stream: the main, unnamed stream (`$DATA`), plus **named streams** (`file:stream`).
+
+ADS exists for compatibility with Mac resource forks, and as a way to attach information to a file without changing its content. Its legitimate use is **`Zone.Identifier`**, the **Mark of the Web**: browsers add it to downloaded files, which makes Windows show warnings and makes Office open the file in Protected View.
+
+Attackers use ADS because streams are **not visible** in File Explorer and are **not counted** in the displayed file size.
+
+The `dir /r` output from the room shows this clearly:
+- `not_malicious.exe:malware:$DATA` (15 bytes) – a **suspicious** hidden stream.
+- `sysmon-config-master.zip:Zone.Identifier:$DATA` (154 bytes) – a **legitimate** Mark of the Web.
+- `Wireshark-4.4.9-x64.exe` – no Mark of the Web at all, which shows that a missing MotW does not prove a file did not come from the internet.
+- The total of **87,727,455 bytes** is exactly the sum of the three main files, which proves the stream sizes are not counted.
+
+The **Event ID 15 screenshot** (`Hunting_ADS.evtx`):
+- `Image: PowerShell_ISE.exe` – the stream was created by **PowerShell**, not by a browser.
+- `TargetFilename: ...\Downloads\not_malicious.exe:malware` – the stream name is not `Zone.Identifier`.
+- `Hash` – MD5 and SHA256 of the stream content, which can be used for VirusTotal lookups or to search other machines.
+- `Contents: you-found-me!` – Sysmon records the content of small text streams.
+- `CreationUtcTime` – the file creation time. Attackers can fake it (**Timestomping**, Event ID 2).
+
+Two notes about the room's rule (`Downloads`, `Temp\7z`, `.hta`, `.bat`):
+- `TargetFilename` in Event ID 15 **includes the stream name**, so a normal download ends with `:Zone.Identifier`. The `.hta`/`.bat` conditions therefore match streams **named** `*.hta`/`*.bat`, while the `contains` conditions catch downloads and files opened from inside 7-Zip archives (7-Zip extracts them to a `Temp\7z...` folder).
+- The valid Sysmon condition is **`end with`**. With `ends with`, the config would most likely fail validation.
+
+### Remote Threads and Process Injection (Event ID 8)
+**Process Injection** means running malicious code **inside a legitimate process**. Attackers do it to hide, to use that process's permissions, to access its memory (for example **Man-in-the-Browser** attacks against browsers), and to survive if the original process closes. Types include:
+- **DLL Injection**.
+- **CreateRemoteThread injection**.
+- **Process Hollowing** – the target is started in a **suspended** state (created but not yet running), its code is replaced, and then it is resumed.
+- **Reflective PE Injection** – a **PE** file (the format of `.exe` and `.dll`) is loaded **from memory** by the attacker's own loader instead of the Windows loader. There is no file on disk, no registered module, and no Event ID 7.
+
+SwiftOnSecurity rule:
+```xml
+<CreateRemoteThread onmatch="exclude">
+    <SourceImage condition="is">C:\Windows\system32\svchost.exe</SourceImage>
+    <TargetImage condition="is">C:\Program Files (x86)\Google\Chrome\Application\chrome.exe</TargetImage>
+</CreateRemoteThread>
+```
+- **Good:** it uses `is` with full paths, so a fake `svchost.exe` from another folder is **not** excluded.
+- **Problem:** with `or`, it excludes **every injection into Chrome from any process**, which is a blind spot for Man-in-the-Browser malware such as the banking trojan Dridex. To exclude only "svchost → Chrome", `groupRelation="and"` would be needed.
+- `Program Files (x86)` is the folder for **32-bit** programs on 64-bit Windows, while newer 64-bit Chrome installs to `Program Files`, so the exact path may not match at all. (`x86` = 32-bit, `x64` = 64-bit. Confusingly, `System32` holds 64-bit files and `SysWOW64` holds 32-bit files.)
+
+The **Event ID 8 screenshot** (`Detecting_RemoteThreads.evtx`):
+- `SourceImage: powershell.exe` → `TargetImage: notepad.exe`. PowerShell is a **LOLBin** (Living off the Land Binary: a legitimate built-in tool abused by attackers).
+- `StartAddress: 0x00560000` – a "round" address, which means the start of a freshly allocated memory block where **shellcode** (raw machine code) was written.
+- **`StartModule` and `StartFunction` are empty** – there is no file behind the code, so it is injected code.
+- Note: classic Process Hollowing usually reuses the main thread and does not create a new one. What this event shows is shellcode injection with a remote thread. Both belong to the Process Injection family.
+
+A thread itself is not malicious, because it is just a unit of execution. What is suspicious is **another process** creating a thread inside Notepad to run **foreign code**.
+
+Detection with PowerShell needs only the Event ID, because the config already does the heavy lifting:
+```powershell
+Get-WinEvent -Path <Path to Log> -FilterXPath '*/System/EventID=8'
+```
+
+---
+
+## Task: Practical Investigations
+The logs come from the **EVTX-ATTACK-SAMPLES** and **SysmonResources** GitHub repositories.
+
+### Investigation 1 – "ugh, BILL THAT'S THE WRONG USB!"
+A malicious file was dropped onto a host by a USB device. The log had **11 events** (IDs 1, 3, 5, 9, 13).
+
+| Question | Answer | How I found it |
+|---|---|---|
+| Full registry key of the USB device calling svchost.exe | `HKLM\System\CurrentControlSet\Enum\WpdBusEnumRoot\UMB\2&37c186b&0&STORAGE#VOLUME#_??_USBSTOR#DISK&VEN_SANDISK&PROD_U3_CRUZER_MICRO&REV_8.01#4054910EF19005B3&0#\FriendlyName` | Event ID **13**, `Image` = `svchost.exe`. The answer is the `TargetObject`. `Enum` is where Windows stores connected devices, `USBSTOR` means USB storage, and the key includes the vendor (`VEN_SANDISK`), the product, the serial number, and the `FriendlyName` value |
+| Device name called by RawAccessRead | `\Device\HarddiskVolume3` | Event ID **9** (RawAccessRead: reading the disk directly, bypassing the file system), `Device` field. `\Device\...` is the internal Windows name of a volume |
+| First exe the process executes | `rundll32.exe` | See the process tree below |
+
+How I worked out the first exe, using the three Event ID 1 events and their parent-child relationships (`ParentImage`):
+```
+svchost.exe -k LocalSystemNetworkRestricted
+    └── WUDFHost.exe        (6:57:48 – a separate, legitimate branch)
+
+explorer.exe                (created before the log, so it only appears as a parent)
+    └── rundll32.exe        (6:57:51 – the first exe in the malicious chain)
+            └── calc.exe    (6:57:51 – a child of rundll32, so necessarily after it)
+```
+- **Branches are decided only by `ParentImage` / `ParentProcessGuid`**, not by whether something is legitimate.
+- `WUDFHost.exe` is the Windows host for **user-mode drivers**, which is probably Windows reacting to the device. It is not part of the malicious chain.
+- `rundll32.exe` normally runs a function from a DLL (`rundll32.exe file.dll,Function`). Here it ran **with no parameters**, which is a known sign of a sacrificial process used for injection. It then started **`calc.exe`**, the classic PoC payload (**Proof of Concept**: a harmless demonstration that proves code execution).
+- An Event ID **5** (Process Terminated) shows `rundll32.exe` (same ProcessGuid) ending.
+
+### Investigation 2 – "This isn't an HTML file?"
+A file disguised as HTML executed code and evaded antivirus. The log had only Event IDs 1 and 3.
+
+| Question | Answer | How I found it |
+|---|---|---|
+| Full path of the payload | `C:\Users\IEUser\AppData\Local\Microsoft\Windows\Temporary Internet Files\Content.IE5\S97WTYG7\update.hta` | Event ID 1 of `mshta.exe`: the **second** path in `CommandLine` (the first is the program itself, the second is the file it runs). The path is the Internet Explorer cache |
+| File the payload masked itself as | `C:\Users\IEUser\Downloads\update.html` | The `ParentCommandLine` of mshta: `iexplore.exe` opened `update.html` |
+| Signed binary that executed the payload | `C:\Windows\System32\mshta.exe` | The `Image` of the same event. **mshta.exe** (Microsoft HTML Application Host) is Microsoft-signed, a LOLBin, and runs HTA without a sandbox (MITRE **T1218.005**) |
+| IP of the adversary | `10.0.2.18` | Event ID 3, `Initiated: true`, so the attacker is the **destination** (`DestinationIp`) |
+| Back connect port | `4443` | `DestinationPort` of the same event (the attacker's listener). `SourcePort` 49159 is ephemeral |
+
+The chain: `iexplore.exe update.html` → `mshta.exe update.hta` → connection from `IEWIN7` (10.0.2.13) to 10.0.2.18:4443.
+There was **no Event ID 11** in the log, yet the files clearly existed (they appear in command lines). **The absence of an event does not mean the action did not happen**: it can be caused by the config, by filtering, or by the time range of the log.
+
+### Investigation 3.1 – "Where's the bouncer when you need him"
+The adversary set up persistence and continued to move through the network.
+
+| Question | Answer |
+|---|---|
+| IP of the suspected adversary | `172.30.1.253` |
+| Hostname of the affected endpoint | `DESKTOP-O153T4R` |
+| Hostname of the C2 server | `empirec2` |
+| Where the payload was stored in the Registry | `HKLM\SOFTWARE\Microsoft\Network\debug` |
+| PowerShell launch code | `"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -c "$x=$((gp HKLM:Software\Microsoft\Network debug).debug);start -Win Hidden -A \"-enc $x\" powershell";exit;` |
+
+- **Hostname vs FQDN:** `DESKTOP-O153T4R.localdomain` is the FQDN (Fully Qualified Domain Name). The hostname is only the first part. `DESKTOP-` + 7 random characters is the default name Windows gives a new installation.
+- **Two Event ID 13 events** showed two parts of a **fileless** attack:
+  1. **Storage:** `TargetObject = HKLM\SOFTWARE\Microsoft\Network\debug`, with `Details` = a long **Base64** string (`SQBGACgAJABQAFMAVgBl...`). The payload event is the one whose `Details` holds the encoded code.
+  2. **Launcher:** the second event wrote the PowerShell launch code to `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe\Debugger`. **IFEO** (Image File Execution Options) with a `Debugger` value makes Windows run the "debugger" instead of `sethc.exe` (**Sticky Keys**, opened by pressing Shift five times, even on the logon screen). This is the "bouncer" in the title: a backdoor at the login screen (MITRE T1546.008 / T1546.012).
+- **Breaking down the launch code:**
+  - `gp` = `Get-ItemProperty`: reads the `debug` value into `$x`.
+  - `start` = `Start-Process`, with `-Win Hidden` (no window) and `-A "-enc $x"`: runs a new hidden PowerShell with the Base64 payload.
+  - `exit` closes the first PowerShell.
+  - The aliases are a light form of obfuscation.
+- **Base64 of PowerShell:** `-enc` expects Base64 of **UTF-16LE** text (every character followed by a zero byte), so the encoding contains many `A` characters at regular intervals. It starts with `SQB` when the script starts with `I`, and with `JAB` when it starts with `$`. Here it decodes to `IF($PSVeRSIONTAbLe...` (mixed case as obfuscation), which matches the start of an **Empire** launcher.
+
+### Investigation 3.2
+
+| Question | Answer |
+|---|---|
+| IP of the adversary | `172.168.103.188` |
+| Full path of the payload location | `c:\users\q\AppData:blah.txt` |
+| Full command used to create the scheduled task | `"C:\WINDOWS\system32\schtasks.exe" /Create /F /SC DAILY /ST 09:00 /TN Updater /TR "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NonI -W hidden -c \"IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String($(cmd /c ''more < c:\users\q\AppData:blah.txt'''))))\""` |
+| Process accessed by schtasks.exe (suspicious) | `lsass.exe` |
+
+- The adversary's IP came from an Event ID 3 with `Initiated: true`, from `DESKTOP-O153T4R` to `172.168.103.188` on port **80** (`DestinationHostname: ACA867BC.ipt.aol.com`).
+- **`schtasks.exe`** creates **Scheduled Tasks** (commands that Windows runs automatically), which is a persistence technique (MITRE **T1053.005**). Its whole definition was passed as parameters, so it appears in the `CommandLine` of **Event ID 1**.
+- **Peeling the command layer by layer:**
+  - `/Create` creates the task, `/TN Updater` is the task name, and `/SC DAILY /ST 09:00` means every day at 09:00.
+  - `/TR` is what the task runs: a hidden PowerShell.
+  - `IEX` (Invoke-Expression) runs text as code, `FromBase64String` decodes Base64, and `UNICODE.GetString` turns the bytes back into text.
+  - `cmd /c 'more < c:\users\q\AppData:blah.txt'` **reads** the stored payload.
+- The path appears after **`more <`**: `more` outputs content, and `<` takes the input from a file. The command that runs the payload must point to where the payload is stored.
+- The second colon (after the folder `AppData`) is **ADS syntax**: a hidden stream named `blah.txt` attached to a **folder**.
+- An **Event ID 10** showed `schtasks.exe` accessing `lsass.exe`. A task-scheduling tool has no legitimate reason to access the credential process, which points to injected code doing credential access.
+
+**Same pattern in 3.1 and 3.2:**
+
+| | 3.1 | 3.2 |
+|---|---|---|
+| Storage | Registry value | ADS on a folder |
+| Launcher | IFEO Debugger (Sticky Keys) | Scheduled Task |
+| How the launcher reads the payload | `gp HKLM:...` | `more < ...` |
+
+To find where a payload is stored, **find the command that loads it**.
+
+### Investigation 4 – "Mom look! I built a botnet!"
+
+| Question | Answer |
+|---|---|
+| IP of the adversary | `172.30.1.253` |
+| Port the adversary is operating on | `80` |
+| C2 the adversary is utilizing | **Empire** |
+
+- The log had only Event ID 3. Without Event ID 1, I compared the Event ID 3 events by `Image`, `DestinationIp`, `DestinationHostname`, `DestinationPort`, `Initiated`, and timing, and looked for repeated connections to the same destination (beaconing).
+- `DESKTOP-O153T4R.localdomain` (172.16.199.179) connected out to `172.30.1.253:80`, with **`DestinationHostname: empirec2`**. The name is "empire" + "c2", so the tool is **Empire**.
+- **PowerShell Empire** is an open-source C2 / post-exploitation framework. Its agent is written entirely in **PowerShell** and runs in memory:
+  1. A listener runs on the C2 server.
+  2. A Base64 `-enc` launcher runs on the victim.
+  3. The agent beacons to the server.
+- The same IP and C2 hostname as in Investigation 3.1 show that all the investigations describe **one adversary**: initial access, persistence (3.1, 3.2), and C2 communication (4).
+
+---
+
+## Key Takeaways
+- Sysmon adds detailed, behaviour-level visibility to Windows logging, and **the config file decides what is seen**.
+- **Include** reduces noise but misses anything unexpected. **Exclude** catches more but is noisy. Every exclude is a **blind spot**, so exclusions should be as specific as possible (full paths, not only file names).
+- Never use a public config blindly (for example port 53 in ION-Storm, `or` instead of `and`, outdated MITRE labels).
+- Attackers change how tools **look** (renaming, obfuscation, droppers, LOLBins, fileless storage in the Registry or ADS), but not what they **do**. Behaviour such as LSASS access, remote threads, and outgoing connections still leaves traces.
+- `CommandLine` and `ParentImage` are some of the richest fields in an investigation: parameters reveal payload paths, and parent-child links reveal the attack chain.
+- In network events, `Initiated` tells who started the connection and therefore which side is the attacker. The `SourcePort` of an outgoing connection is random.
+- A missing event does not mean a missing action. The same information can often be found in another event's fields.
+- To find where a payload is stored, find the command that loads it.
