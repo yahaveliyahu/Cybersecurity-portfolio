@@ -331,7 +331,8 @@ The include keeps every access **to** `lsass.exe` (it checks `TargetImage`). The
 - `GrantedAccess` (0x1010): What exactly did Mimikatz request?
 Background: In Windows, a process cannot simply access another process. It must first request access, specifying the actions it intends to perform. If Windows grants the request, the process receives a "handle"—essentially an "entry pass" to the target process—which permits only the authorized actions.
 GrantedAccess shows which permissions were granted to that handle.
-**Why 0x1010?** Every permission in Windows has a fixed numerical value. When requesting multiple permissions together, the values ​​are added up. The number is expressed in hexadecimal.\
+
+**Why 0x1010?** Every permission in Windows has a fixed numerical value. When requesting multiple permissions together, the values ​​are added up. The number is expressed in hexadecimal. /
   0x1000   PROCESS_QUERY_LIMITED_INFORMATION   ← To obtain basic information about the process. For example, what his name is and when he started.\
 + 0x0010   PROCESS_VM_READ                     ← This means permission to **read the memory** of LSASS, and it is a known Mimikatz pattern.\
 = 0x1010\
