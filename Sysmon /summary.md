@@ -540,13 +540,15 @@ The result: From now on, whenever any user logs on to the computer, Windows will
 
 ---
 
-## Task: Detecting Evasion Techniques
+## Detecting Evasion Techniques
 Evasion techniques include Alternate Data Streams, injection, masquerading, packing and compression, recompiling, obfuscation, and anti-reversing. This task focused on **ADS** and **injection** (MITRE **T1564.004** and **T1055**).
 
 ### Alternate Data Streams (Event ID 15)
 In **NTFS**, a file can have more than one data stream: the main, unnamed stream (`$DATA`), plus **named streams** (`file:stream`).
 
 ADS exists for compatibility with Mac resource forks, and as a way to attach information to a file without changing its content. Its legitimate use is **`Zone.Identifier`**, the **Mark of the Web**: browsers add it to downloaded files, which makes Windows show warnings and makes Office open the file in Protected View.
+
+<img width="652" height="377" alt="Listing Data Streams (ADS)" src="https://github.com/user-attachments/assets/32dcaba0-712b-4c35-ac23-1206e545e359" />
 
 Attackers use ADS because streams are **not visible** in File Explorer and are **not counted** in the displayed file size.
 
@@ -556,16 +558,51 @@ The `dir /r` output from the room shows this clearly:
 - `Wireshark-4.4.9-x64.exe` – no Mark of the Web at all, which shows that a missing MotW does not prove a file did not come from the internet.
 - The total of **87,727,455 bytes** is exactly the sum of the three main files, which proves the stream sizes are not counted.
 
-The **Event ID 15 screenshot** (`Hunting_ADS.evtx`):
-- `Image: PowerShell_ISE.exe` – the stream was created by **PowerShell**, not by a browser.
-- `TargetFilename: ...\Downloads\not_malicious.exe:malware` – the stream name is not `Zone.Identifier`.
-- `Hash` – MD5 and SHA256 of the stream content, which can be used for VirusTotal lookups or to search other machines.
-- `Contents: you-found-me!` – Sysmon records the content of small text streams.
-- `CreationUtcTime` – the file creation time. Attackers can fake it (**Timestomping**, Event ID 2).
+```xml
+<FileCreateStreamHash onmatch="include">
+<TargetFilename condition="contains">Downloads</TargetFilename>
+<TargetFilename condition="contains">Temp\7z</TargetFilename>
+<TargetFilename condition="end with">.hta</TargetFilename>
+<TargetFilename condition="end with">.bat</TargetFilename>
+```
 
-Two notes about the room's rule (`Downloads`, `Temp\7z`, `.hta`, `.bat`):
-- `TargetFilename` in Event ID 15 **includes the stream name**, so a normal download ends with `:Zone.Identifier`. The `.hta`/`.bat` conditions therefore match streams **named** `*.hta`/`*.bat`, while the `contains` conditions catch downloads and files opened from inside 7-Zip archives (7-Zip extracts them to a `Temp\7z...` folder).
-- The valid Sysmon condition is **`end with`**. With `ends with`, the config would most likely fail validation.
+- **Condition 1** -
+	- ​​What it says: Record ADS creation if the TargetFilename contains the word Downloads
+	- What it captures:
+		- **Almost every download** to the Downloads folder, because every downloaded file receives a Zone.Identifier stream. This records every downloaded file, along with its **hash**, which can be checked in VirusTotal (a service for checking files, URLs, domains, and IP addresses to see if they are malicious).
+		- **Hidden stream** created on a file in the Downloads folder.
+Note: Without slashes (\Downloads\), the condition matches any path where the word appears, for example a folder called OldDownloads. This adds a bit of noise, but in the include it doesn't hide anything.
+
+- **Condition 2** -
+	- ​​What it says: Record the creation of an ADS if the TargetFilename contains the text Temp\7z.
+   	- What it captures: Files opened from an archive in 7-Zip. When you open a file directly from an archive, the software first extracts it to a temporary folder—located within the Temp directory—whose name begins with "7z". For example: `C:\Users\Yahav\AppData\Local\Temp\7zO8A3F21C\invoice.exe`.	Attackers frequently send malware inside archives to bypass email attachment filtering. If 7-Zip is configured to propagate the "Mark of the Web" from the archive to the extracted files, a `Zone.Identifier` is created, and the condition catches them.
+
+- **Condition 3** -
+	- ​​What it says: Record the creation of an ADS if the TargetFilename ends with .hta
+	- What it captures: When `TargetFilename` ends with the stream name—that is, when the stream itself ends in `.hta` (an HTA file hidden within an ADS):
+`C:\Users\Yahav\Documents\report.txt:evil.hta`
+As a reminder, an HTA is a file that resembles HTML but executes as an application via `mshta.exe`, without a sandbox.
+
+- **Condition 4** -
+	- ​​What it says: Register the creation of an ADS if the TargetFilename ends with .bat
+	- What it captures: The same logic as in Condition 3, but using a Batch file (.bat)—a script of CMD commands that execute sequentially. In other words, a Batch script hidden within an ADS, for example: `notes.txt:run.bat`.
+
+<img width="824" height="359" alt="detection Evasion Techniques" src="https://github.com/user-attachments/assets/5085211e-92fc-4ac1-ab5c-94a401e20780" />
+
+`Image: C:\Windows\system32\WindowsPowerShell\v1.0\PowerShell_ISE.exe` \
+The process that created the ADS. \
+PowerShell ISE is a graphical application for writing and executing PowerShell scripts. It is built into Windows. \
+The "v1.0" in the path is a legacy name; all versions of Windows PowerShell are located in this folder. \
+The first suspicious sign: In a standard download, the ADS (`Zone.Identifier`) is created by the browser—for example, `chrome.exe` or `msedge.exe`. In this case, it was created by PowerShell, meaning someone intentionally executed a command that generated it.
+
+`TargetFilename: C:\Users\THM-Analyst\Downloads\not_malicious.exe:malware` \
+The file and the created stream, using the syntax `file:stream_name`: C:\Users\THM-Analyst\Downloads\not_malicious.exe : malware
+- The visible file: `not_malicious.exe`—a name intended to be reassuring. This is what appears in File Explorer.
+- The hidden stream: `malware`. It is not visible in File Explorer, and its size is not included in the file's reported size. It can only be seen using tools such as `dir /r`.
+The second suspicious indicator: In a standard download, the stream is always named `Zone.Identifier`. In this case, however, there is a stream with a different name—one chosen by someone.
+
+`Contents: you-found-me!` \
+The actual content of the stream. Sysmon records the content only for small text-based streams—a common example being `Zone.Identifier`, which might indicate, for instance, the URL from which the file was downloaded. In a real-world attack, this could contain malicious code. If the content is large or binary, Sysmon does not display it; only the hash is provided.
 
 ### Remote Threads and Process Injection (Event ID 8)
 **Process Injection** means running malicious code **inside a legitimate process**. Attackers do it to hide, to use that process's permissions, to access its memory (for example **Man-in-the-Browser** attacks against browsers), and to survive if the original process closes. Types include:
@@ -583,13 +620,35 @@ SwiftOnSecurity rule:
 ```
 - **Good:** it uses `is` with full paths, so a fake `svchost.exe` from another folder is **not** excluded.
 - **Problem:** with `or`, it excludes **every injection into Chrome from any process**, which is a blind spot for Man-in-the-Browser malware such as the banking trojan Dridex. To exclude only "svchost → Chrome", `groupRelation="and"` would be needed.
-- `Program Files (x86)` is the folder for **32-bit** programs on 64-bit Windows, while newer 64-bit Chrome installs to `Program Files`, so the exact path may not match at all. (`x86` = 32-bit, `x64` = 64-bit. Confusingly, `System32` holds 64-bit files and `SysWOW64` holds 32-bit files.)
+- `Program Files (x86)` is the folder for **32-bit** programs on 64-bit Windows, while newer 64-bit Chrome installs to `Program Files`. Confusingly, `System32` holds 64-bit files and `SysWOW64` holds 32-bit files.)
 
-The **Event ID 8 screenshot** (`Detecting_RemoteThreads.evtx`):
-- `SourceImage: powershell.exe` → `TargetImage: notepad.exe`. PowerShell is a **LOLBin** (Living off the Land Binary: a legitimate built-in tool abused by attackers).
-- `StartAddress: 0x00560000` – a "round" address, which means the start of a freshly allocated memory block where **shellcode** (raw machine code) was written.
-- **`StartModule` and `StartFunction` are empty** – there is no file behind the code, so it is injected code.
-- Note: classic Process Hollowing usually reuses the main thread and does not create a new one. What this event shows is shellcode injection with a remote thread. Both belong to the Process Injection family.
+<img width="638" height="356" alt="detection Evasion Techniques2" src="https://github.com/user-attachments/assets/1ee81acc-abf7-44e8-a61e-21d8ef05cdca" />
+
+This is Event ID 8 (CreateRemoteThread). The event shows PowerShell creating a thread within Notepad—a Process Injection attack, where malicious code runs inside a legitimate process.
+
+The Injector (Source): The process that created the thread \
+`SourceProcessGuid: {365abb72-0c16-...}` \
+The **unique identifier** of the injecting process. It is used to locate its **Event ID 1**, in order to determine **who initiated** it and with **what command line**.
+
+`SourceImage: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` \
+The process that created the thread: PowerShell. \
+Attackers frequently use PowerShell because it is present on every computer and capable of performing almost any task, including injecting code into other processes. Legitimate tools that attackers exploit are known as LOLBins (Living off the Land Binaries). \
+The suspicious indicator: There is no legitimate reason for PowerShell to create a thread within Notepad.
+
+Target: The process in which the thread was created. \
+TargetProcessGuid: {365abb72-1256-...} \
+The unique identifier of the process into which the injection occurred.
+
+`TargetImage: C:\Windows\System32\notepad.exe` \
+The victim: the real Notepad—and that is precisely the point: the malicious code will run disguised as a legitimate process. Notepad is ideal for attackers because it is present on every computer, is signed by Microsoft, and no one views it with suspicion.
+
+The three fields that reveal the injection: \
+1. StartAddress: 0x00560000 \
+   **The memory address** from which the new thread starts running. The address **ends in 0000**, meaning it is "round". Windows gives blocks of memory that always start with a circular address, so this is probably the **beginning of a block of memory just allocated**. In other words: someone **allocated memory** in Notepad, **wrote code there**, then created a thread that starts running **exactly from the beginning of the block**. Such code is called **Shellcode**: a piece of raw machine code that is injected and runs directly from memory.
+3. StartModule: Empty \
+   The file (EXE or DLL) containing the starting address. In a normal process, any executing code originates from a **file loaded from the disk**, for example, `notepad.exe` or `kernel32.dll` and the filename would appear here. This field is empty, meaning **there is no file** associated with the address: **the code exists solely in memory**. This is the strongest indicator of injected code, similar to the "UNKNOWN" entry found in the CallTrace for Event ID 10.
+5. StartFunction: Empty \
+   **Function name** at the starting address. This is also empty, for the same reason: there is no file, and therefore no function with a name.
 
 A thread itself is not malicious, because it is just a unit of execution. What is suspicious is **another process** creating a thread inside Notepad to run **foreign code**.
 
