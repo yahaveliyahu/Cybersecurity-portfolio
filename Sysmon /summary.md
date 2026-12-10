@@ -667,29 +667,35 @@ A malicious file was dropped onto a host by a USB device. The log had **11 event
 | Question | Answer | How I found it |
 |---|---|---|
 | What is the full registry key of the USB device calling svchost.exe? | `HKLM\System\CurrentControlSet\Enum\WpdBusEnumRoot\UMB\2&37c186b&0&STORAGE#VOLUME#_??_USBSTOR#DISK&VEN_SANDISK&PROD_U3_CRUZER_MICRO&REV_8.01#4054910EF19005B3&0#\FriendlyName` | • A registry key is only found in Registry events, so I looked at the **Event ID 13** events. <br>• In the matching event, `EventType` = `SetValue` and `Image` = `C:\Windows\system32\svchost.exe`. <br>• The answer is the value of **`TargetObject`** (the full registry path). It contains `USBSTOR` and the device details (`VEN_SANDISK`, `PROD_U3_CRUZER_MICRO`) |
-| What is the device name when being called by RawAccessRead? | `\Device\HarddiskVolume3` | Event ID **9** (RawAccessRead: reading the disk directly, bypassing the file system), `Device` field. `\Device\...` is the internal Windows name of a volume |
-| What is the first exe the process executes? | `rundll32.exe` | See the process tree below |
+| What is the device name when being called by RawAccessRead? | `\Device\HarddiskVolume3` | • RawAccessRead is Event ID 9, so I filtered by 9. <br>• In the event, Image = C:\Windows\System32\svchost.exe (UtcTime 2018-03-06 06:57:51.054). <br>• The answer is the value of the Device field. |
+| What is the first exe the process executes? | `rundll32.exe` | The answer is below|
 
-How I worked out the first exe, using the three Event ID 1 events and their parent-child relationships (`ParentImage`):
-```
-svchost.exe -k LocalSystemNetworkRestricted
-    └── WUDFHost.exe        (6:57:48 – a separate, legitimate branch)
+How I found it:
+- Running an exe is a process creation, so I filtered by Event ID 1. This returned 3 events, which I sorted by Date and Time.
+- For each event I checked Image, CommandLine, ParentImage, and ParentCommandLine:
 
-explorer.exe                (created before the log, so it only appears as a parent)
-    └── rundll32.exe        (6:57:51 – the first exe in the malicious chain)
-            └── calc.exe    (6:57:51 – a child of rundll32, so necessarily after it)
+| Time | Image | CommandLine | ParentImage |
+|---|---|---|---|
+| 6:57:48 | C:\Windows\System32\WUDFHost.exe | "C:\Windows\system32\WUDFHost.exe" -HostGUID:{...} ... | C:\Windows\System32\svchost.exe (-k LocalSystemNetworkRestricted) |
+| 6:57:51 | C:\Windows\System32\rundll32.exe | rundll32.exe | C:\Windows\explorer.exe |
+| 6:57:51 | C:\Windows\System32\calc.exe | calc.exe | C:\Windows\System32\rundll32.exe |
+
+- From the parent-child links (ParentImage), the events form two separate branches:
 ```
-- **Branches are decided only by `ParentImage` / `ParentProcessGuid`**, not by whether something is legitimate.
-- `WUDFHost.exe` is the Windows host for **user-mode drivers**. It is not part of the malicious chain.
-- `rundll32.exe` normally runs a function from a DLL (`rundll32.exe file.dll,Function`). Here it ran **with no parameters**, which is a known sign of a sacrificial process used for injection. It then started **`calc.exe`**, the classic PoC payload (**Proof of Concept**: a harmless demonstration that proves code execution).
-- An Event ID **5** (Process Terminated) shows `rundll32.exe` (same ProcessGuid) ending.
+svchost.exe  →  WUDFHost.exe
+explorer.exe  →  rundll32.exe  →  calc.exe
+```
+- WUDFHost.exe is in a separate branch: it was started by svchost.exe, and it did not start any of the other processes.
+- rundll32.exe is the first exe in the second chain. It was started with **no parameters**, and it then started calc.exe.
+- calc.exe must come after rundll32.exe, because rundll32.exe is its parent.
+- The log also shows an **Event ID 5** (Process Terminated) for ProcessId 4024, the same ProcessId as rundll32.exe.
 
 ### Investigation 2 – "This isn't an HTML file?"
 A file disguised as HTML executed code and evaded antivirus. The log had only Event IDs 1 and 3.
 
 | Question | Answer | How I found it |
 |---|---|---|
-| Full path of the payload | `C:\Users\IEUser\AppData\Local\Microsoft\Windows\Temporary Internet Files\Content.IE5\S97WTYG7\update.hta` | Event ID 1 of `mshta.exe`: the **second** path in `CommandLine` (the first is the program itself, the second is the file it runs). The path is the Internet Explorer cache |
+| What is the full path of the payload? | `C:\Users\IEUser\AppData\Local\Microsoft\Windows\Temporary Internet Files\Content.IE5\S97WTYG7\update.hta` | • I looked at the Event ID 1 event of mshta.exe. <br>• Its CommandLine contains two paths: <br> "C:\Windows\System32\mshta.exe" <br> "C:\Users\IEUser\...\S97WTYG7\update.hta" <br>• The first path is the program that ran (the same as Image). The second path is the file it was asked to run, which is the payload.|
 | File the payload masked itself as | `C:\Users\IEUser\Downloads\update.html` | The `ParentCommandLine` of mshta: `iexplore.exe` opened `update.html` |
 | Signed binary that executed the payload | `C:\Windows\System32\mshta.exe` | The `Image` of the same event. **mshta.exe** (Microsoft HTML Application Host) is Microsoft-signed, a LOLBin, and runs HTA without a sandbox (MITRE **T1218.005**) |
 | IP of the adversary | `10.0.2.18` | Event ID 3, `Initiated: true`, so the attacker is the **destination** (`DestinationIp`) |
