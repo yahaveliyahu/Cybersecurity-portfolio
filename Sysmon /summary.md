@@ -642,7 +642,7 @@ The unique identifier of the process into which the injection occurred.
 `TargetImage: C:\Windows\System32\notepad.exe` \
 The victim: the real Notepad—and that is precisely the point: the malicious code will run disguised as a legitimate process. Notepad is ideal for attackers because it is present on every computer, is signed by Microsoft, and no one views it with suspicion.
 
-**The three fields that reveal the injection:** \
+**The three fields that reveal the injection:**
 1. `StartAddress: 0x00560000` \
    **The memory address** from which the new thread starts running. The address **ends in 0000**, meaning it is "round". Windows gives blocks of memory that always start with a circular address, so this is probably the **beginning of a block of memory just allocated**. In other words: someone **allocated memory** in Notepad, **wrote code there**, then created a thread that starts running **exactly from the beginning of the block**. Such code is called **Shellcode**: a piece of raw machine code that is injected and runs directly from memory.
 3. `StartModule: Empty` \
