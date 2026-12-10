@@ -272,6 +272,8 @@ Useful additions:
 - `-Oldest` – returns events from oldest to newest (the default is newest first).
 - `| Measure-Object` – counts the results. The other output rows (`Average`, `Sum`, `Maximum`, `Minimum`) stay empty unless `-Property` and the matching switches are used.
 
+<img width="937" height="182" alt="Measure Object" src="https://github.com/user-attachments/assets/f03b0d20-e4c9-4432-8c63-fc3749e0e8cc" />
+
 ---
 
 ## Hunting Metasploit
@@ -337,7 +339,7 @@ GrantedAccess shows which permissions were granted to that handle.
 ```
   0x1000   PROCESS_QUERY_LIMITED_INFORMATION   ←  Obtain basic information about the process (for example, its name and start time)
 + 0x0010   PROCESS_VM_READ                     ←  Read the memory of the process (the dangerous one: this is how Mimikatz reads LSASS)
---------
+  ------
   0x1010                                       ←  Both permissions together: a known Mimikatz pattern
 ```
 
@@ -372,13 +374,13 @@ Defenses Against Credential Extraction from LSASS
 
 ---
 
-## Task: Hunting Malware
+## Hunting Malware
 **RATs** (Remote Access Trojans) give the attacker full remote control: running commands, transferring files, taking screenshots, and keylogging. Examples from the room: **Xeexe** and **Quasar**; other well-known examples are njRAT and DarkComet.
 
 Legitimate remote administration tools such as **TeamViewer** and **AnyDesk** do similar things technically and are also abused (for example in tech support scams), because they are signed and connect to trusted vendor servers.
 
 ### Hypothesis-Based Hunting
-Threat hunting is proactive searching that assumes the network is already breached (**Assume Breach**). **Hypothesis-based hunting** starts from a specific, testable guess about attacker behaviour, for example "an attacker is dumping LSASS". The process:
+Threat hunting is proactive searching that assumes the network is already breached (**Assume Breach**). **Hypothesis-based hunting** starts from a specific, testable guess about attacker behaviour, for example "an attacker is dumping (Copy the entire memory of something out, to a file or to the screen) LSASS". The process:
 1. Form the hypothesis.
 2. Define what it would look like in the logs.
 3. Search.
@@ -411,7 +413,9 @@ This logs connections to ports 1034 and 1604, except those made by a process nam
 
 **Port 53 warning:** the ION-Storm config excludes port **53** (DNS) to reduce noise. Attackers use port 53 exactly because firewalls allow it, so a reverse shell on port 53 would not appear in Event ID 3 (excluded) or in Event ID 22 (it is not a real DNS query). Never use a config blindly.
 
-### The RAT Event (screenshot)
+### The RAT Event
+<img width="535" height="495" alt="Hunting Malware" src="https://github.com/user-attachments/assets/b776ebe0-52ac-4f71-add2-bf90b81622f1" />
+
 `bigbadrat.exe` ran from `Downloads` as `THM\THM-Threat` on **`THM-SOC-DC01.thm.soc`**. The name suggests a **Domain Controller**, the server that runs Active Directory and holds `NTDS.dit`, which is the most sensitive server in a domain.
 
 The RAT made an **outgoing** TCP connection (`Initiated: true`) from `10.10.98.207` to `10.13.4.34` on port **8080**. The destination hostname `ip-10-13-4-34.eu-west-1.compute.internal` is an internal AWS name.
@@ -426,7 +430,7 @@ The PowerShell search for port 8080 returned five connections about **every 4 se
 
 ---
 
-## Task: Hunting Persistence
+## Hunting Persistence
 **Persistence** means keeping access to a machine after a reboot.
 
 ### Startup Folder (Event ID 11)
@@ -441,11 +445,19 @@ The PowerShell search for port 8080 returned five connections about **every 4 se
 - The Startup folder is inside the Start Menu, so files in Startup match **both** conditions.
 - `T1023` and `T1165` are **old MITRE ATT&CK IDs**. T1023 (Shortcut Modification) is now **T1547.009**. T1165 was a **macOS** technique ("Startup Items", now T1037.005), so it is a mislabel here. The correct ID for the Windows Startup folder is **T1547.001** (formerly T1060). The `name` attribute is only a label, so the rule still works, but the label can mislead an analyst.
 
-Screenshot from `T1023.evtx`: `persist.exe` was created in `C:\Users\THM-Threat\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\` by `notepad.exe`, tagged `RuleName: T1023`. Filtering by **RuleName** makes these events easy to find.
-
-False positives: legitimate installers also create Start Menu shortcuts and Startup entries. The `Image` field shows which process created the file.
-
 ### Registry Run Keys (Event IDs 12/13/14)
+
+#### Background: What a Run Key Is
+When a user logs on, Windows reads the **Run keys** in the Registry and starts every program listed in them.
+Each **value** in a Run key is one program: the value **name** is only a label, and the value **data** is the path to the program.
+This makes Run keys a classic **persistence** technique: malware listed there starts again after every reboot and logon.
+
+| Key | Runs for | Who can write to it |
+|---|---|---|
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Only the current user | The user, without admin rights |
+| `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` | Every user who logs on | Administrators only |
+
+#### The Detection Rule (SwiftOnSecurity)
 ```xml
 <RegistryEvent onmatch="include">
     <TargetObject name="T1060,RunKey" condition="contains">CurrentVersion\Run</TargetObject>
@@ -453,17 +465,77 @@ False positives: legitimate installers also create Start Menu shortcuts and Star
     <TargetObject name="T1060" condition="contains">CurrentVersion\Windows\Run</TargetObject>
 </RegistryEvent>
 ```
-- `CurrentVersion\Run` – the classic autostart keys (`HKCU` for the current user without admin rights, `HKLM` for all users). Because the condition is `contains`, it also matches **`RunOnce`**.
-- `Group Policy\Scripts` – startup, shutdown, logon, and logoff scripts.
-- `CurrentVersion\Windows\Run` – an old, less-known autostart value under `Windows NT\CurrentVersion\Windows`.
-- In Sysmon logs, user keys often appear as `HKU\<SID>\...`. A **SID** is the unique identifier of a user, so `contains` is a good fit.
+- **Condition 1** - `CurrentVersion\Run`
+	- What it says: Record any changes to the Registry whose path contains the text CurrentVersion\Run. Tagged `T1060,RunKey`.
+	- What it captures: The Run keys, the most classic place for Persistence. Each entry in these keys is a program that runs automatically when a user logs in.
+Important point: Because of contains, the condition also captures **`RunOnce`**, because CurrentVersion\RunOnce contains the text CurrentVersion\Run. RunOnce is a similar key, but a value in it runs once on the next login and is then deleted. Installers use it to complete an installation after a restart, and attackers can use it to re-add themselves each time.
 
-In `T1060.evtx`, the value `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Persistence` was set to `%windir%\System32\malicious.exe`.
-The **Registry Editor** screenshot showed it next to the legitimate `SecurityHealth` value:
-- `REG_EXPAND_SZ` is a string type that can contain environment variables.
-- `%windir%` expands to `C:\Windows`.
+- **Condition 2** - `Group Policy\Scripts`
+	- What it says: Record any Registry changes whose path contains the text Group Policy\Scripts, and label it as T1484.
+	- What it captures: Changes to Group Policy Script Settings: Scripts that run automatically when the computer starts up or shuts down, and when a user logs on or off. An attacker who changes these settings causes their script to run at those times.
+T1484 is the MITRE ATT&CK identifier for Domain Policy Modification, a domain-level policy change.
 
-To investigate, check the `Image` (who wrote the value), the `Details` (which program will run), the Registry itself, and the file location. The course links this technique to **T1112** (Modify Registry).
+- **Condition 3** - `CurrentVersion\Windows\Run`
+	- What it says: Record any changes to the Registry whose path contains the text CurrentVersion\Windows\Run, and label it as T1060.
+	- What it captures: The Run value in the old key:
+```
+HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows
+```
+Software whose path is written in this value automatically runs when the user logs in. It's an old, less well-known location, so attackers use it to hide.
+T1060 is the old MITRE ATT&CK identifier for Registry Run Keys (now T1547.001).
+The third condition is necessary because the first condition looks for the sequence CurrentVersion\Run, and here there is Windows in the middle (CurrentVersion\Windows\Run), so the first condition will not capture it.
+
+- All conditions use `contains`, because only the **middle** of the path is constant. In Sysmon logs, user keys often appear as `HKU\<SID>\...` (a **SID** is the unique ID of a user), so the beginning of the path changes from user to user.
+
+<img width="694" height="260" alt="T1060,RunKey" src="https://github.com/user-attachments/assets/feea0c79-9740-443b-9ae4-56acc881708a" />
+
+| field | What does this mean? |
+|---|---|
+| RuleName | **Which condition** actually caught the event: The first condition |
+| EventType | **Writing a value** to the Registry. That is, this is **Event ID 13** |
+| UtcTime | When did the change occur, in UTC? |
+| ProcessGuid / ProcessId | The identifiers of the **process** that performed the change |
+| Image | **The process that wrote the entry: Registry Editor**, the Windows graphical tool for editing the Registry. In other words, someone **edited the Registry manually** |
+| TargetObject | Where was the entry written? |
+| Details | What is written in the entry: The software that will run |
+
+- Image = **Who made the change**.
+- TargetObject = **Where** the change was made.
+- Details = **What was written**.
+
+<img width="949" height="176" alt="registry editor" src="https://github.com/user-attachments/assets/5e48946d-688c-4de7-98ba-fbb433d42c8d" />
+
+According to what you can see in the event and the images, this is what the attacker did:
+
+A. Placed the malware in the system folder.
+
+He copied malicious.exe to the C:\Windows\System32 folder, the folder where hundreds of Windows files are located. A file there looks "part of the system" and does not arouse suspicion. Writing to this folder requires administrator privileges, meaning the attacker already had high privileges.
+
+B. Opened Registry Editor.
+
+This is what the Image field says: C:\Windows\regedit.exe: The process that made the change is Registry Editor, Windows' graphical tool for editing the Registry. That is, the change was made manually, with the mouse. (A real attacker would usually do this in a command or script, such as reg.exe or PowerShell, and then the Image would be different)
+
+C. Created a new value in the Run key of the entire computer.
+He navigated to HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run, and created a new value:
+
+Name: Persistence
+Type: REG_EXPAND_SZ
+Data: %windir%\system32\malicious.exe
+
+Why HKLM and not HKCU: Because HKLM runs for every user who logs on, including administrators. This gives the attacker greater control.
+
+Why %windir% and not C:\Windows: The % signs on either side tell Windows: "This isn't ordinary text; it's a variable name. Replace it with its value."
+Why not just write C:\Windows?
+Because Windows isn't always installed in C:\Windows. It could be installed, for example, on the D: drive. A fixed path like C:\Windows\... wouldn't work on such a computer, whereas %windir% works on any computer—because every computer replaces it with its own specific folder.
+
+Why the REG_EXPAND_SZ type: There are several types of text data in the Registry:
+
+REG_SZ: Plain text. What is written is what is received, including the % as text.
+REG_EXPAND_SZ: Text that Windows "expands" when it reads it: it replaces any environment variables like %windir% with their actual value.
+
+For the path %windir%\... to work, the value must be REG_EXPAND_SZ.
+
+The result: From now on, whenever any user logs on to the computer, Windows will read the key, see the Persistence value, and run C:\Windows\System32\malicious.exe.
 
 ---
 
