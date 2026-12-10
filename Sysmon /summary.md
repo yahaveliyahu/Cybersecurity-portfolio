@@ -524,7 +524,7 @@ Data: %windir%\system32\malicious.exe
 
 Why HKLM and not HKCU: Because HKLM runs for every user who logs on, including administrators. This gives the attacker greater control.
 
-Why %windir% and not C:\Windows? \ 
+Why %windir% and not C:\Windows? \
 The % signs on either side tell Windows: "This isn't ordinary text; it's a variable name. Replace it with its value." \
 Why not just write C:\Windows? \
 Because Windows isn't always installed in C:\Windows. It could be installed, for example, on the D: drive. A fixed path like C:\Windows\... wouldn't work on such a computer, whereas %windir% works on any computer—because every computer replaces it with its own specific folder.
