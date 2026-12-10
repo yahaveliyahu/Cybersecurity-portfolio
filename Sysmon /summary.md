@@ -666,7 +666,7 @@ A malicious file was dropped onto a host by a USB device. The log had **11 event
 
 | Question | Answer | How I found it |
 |---|---|---|
-| What is the full registry key of the USB device calling svchost.exe? | `HKLM\System\CurrentControlSet\Enum\WpdBusEnumRoot\UMB\2&37c186b&0&STORAGE#VOLUME#_??_USBSTOR#DISK&VEN_SANDISK&PROD_U3_CRUZER_MICRO&REV_8.01#4054910EF19005B3&0#\FriendlyName` | - A registry key is only found in Registry events, so I looked at the **Event ID 13** events. - In the matching event, `EventType` = `SetValue` and `Image` = `C:\Windows\system32\svchost.exe`. - The answer is the value of **`TargetObject`** (the full registry path). It contains `USBSTOR` and the device details (`VEN_SANDISK`, `PROD_U3_CRUZER_MICRO`) |
+| What is the full registry key of the USB device calling svchost.exe? | `HKLM\System\CurrentControlSet\Enum\WpdBusEnumRoot\UMB\2&37c186b&0&STORAGE#VOLUME#_??_USBSTOR#DISK&VEN_SANDISK&PROD_U3_CRUZER_MICRO&REV_8.01#4054910EF19005B3&0#\FriendlyName` | • A registry key is only found in Registry events, so I looked at the **Event ID 13** events. <br>• In the matching event, `EventType` = `SetValue` and `Image` = `C:\Windows\system32\svchost.exe`. <br>• The answer is the value of **`TargetObject`** (the full registry path). It contains `USBSTOR` and the device details (`VEN_SANDISK`, `PROD_U3_CRUZER_MICRO`) |
 | What is the device name when being called by RawAccessRead? | `\Device\HarddiskVolume3` | Event ID **9** (RawAccessRead: reading the disk directly, bypassing the file system), `Device` field. `\Device\...` is the internal Windows name of a volume |
 | What is the first exe the process executes? | `rundll32.exe` | See the process tree below |
 
