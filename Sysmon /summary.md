@@ -659,17 +659,18 @@ Get-WinEvent -Path <Path to Log> -FilterXPath '*/System/EventID=8'
 
 ---
 
-## Task: Practical Investigations
-The logs come from the **EVTX-ATTACK-SAMPLES** and **SysmonResources** GitHub repositories.
+## Practical Investigations
 
 ### Investigation 1 – "ugh, BILL THAT'S THE WRONG USB!"
 A malicious file was dropped onto a host by a USB device. The log had **11 events** (IDs 1, 3, 5, 9, 13).
 
 | Question | Answer | How I found it |
 |---|---|---|
-| Full registry key of the USB device calling svchost.exe | `HKLM\System\CurrentControlSet\Enum\WpdBusEnumRoot\UMB\2&37c186b&0&STORAGE#VOLUME#_??_USBSTOR#DISK&VEN_SANDISK&PROD_U3_CRUZER_MICRO&REV_8.01#4054910EF19005B3&0#\FriendlyName` | Event ID **13**, `Image` = `svchost.exe`. The answer is the `TargetObject`. `Enum` is where Windows stores connected devices, `USBSTOR` means USB storage, and the key includes the vendor (`VEN_SANDISK`), the product, the serial number, and the `FriendlyName` value |
-| Device name called by RawAccessRead | `\Device\HarddiskVolume3` | Event ID **9** (RawAccessRead: reading the disk directly, bypassing the file system), `Device` field. `\Device\...` is the internal Windows name of a volume |
-| First exe the process executes | `rundll32.exe` | See the process tree below |
+| What is the full registry key of the USB device calling svchost.exe? | `HKLM\System\CurrentControlSet\Enum\WpdBusEnumRoot\UMB\2&37c186b&0&STORAGE#VOLUME#_??_USBSTOR#DISK&VEN_SANDISK&PROD_U3_CRUZER_MICRO&REV_8.01#4054910EF19005B3&0#\FriendlyName` | - A registry key is only found in Registry events, so I looked at the **Event ID 13** events.
+- In the matching event, `EventType` = `SetValue` and `Image` = `C:\Windows\system32\svchost.exe`.
+- The answer is the value of **`TargetObject`** (the full registry path). It contains `USBSTOR` and the device details (`VEN_SANDISK`, `PROD_U3_CRUZER_MICRO`) |
+| What is the device name when being called by RawAccessRead? | `\Device\HarddiskVolume3` | Event ID **9** (RawAccessRead: reading the disk directly, bypassing the file system), `Device` field. `\Device\...` is the internal Windows name of a volume |
+| What is the first exe the process executes? | `rundll32.exe` | See the process tree below |
 
 How I worked out the first exe, using the three Event ID 1 events and their parent-child relationships (`ParentImage`):
 ```
@@ -681,7 +682,7 @@ explorer.exe                (created before the log, so it only appears as a par
             └── calc.exe    (6:57:51 – a child of rundll32, so necessarily after it)
 ```
 - **Branches are decided only by `ParentImage` / `ParentProcessGuid`**, not by whether something is legitimate.
-- `WUDFHost.exe` is the Windows host for **user-mode drivers**, which is probably Windows reacting to the device. It is not part of the malicious chain.
+- `WUDFHost.exe` is the Windows host for **user-mode drivers**. It is not part of the malicious chain.
 - `rundll32.exe` normally runs a function from a DLL (`rundll32.exe file.dll,Function`). Here it ran **with no parameters**, which is a known sign of a sacrificial process used for injection. It then started **`calc.exe`**, the classic PoC payload (**Proof of Concept**: a harmless demonstration that proves code execution).
 - An Event ID **5** (Process Terminated) shows `rundll32.exe` (same ProcessGuid) ending.
 
