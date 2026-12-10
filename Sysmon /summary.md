@@ -709,14 +709,16 @@ The adversary set up persistence on endpoints while moving through the network.
 | What is the IP of the suspected adversary? | `172.30.1.253` | • An IP address is only found in network events, so I looked at the Event ID 3 (network connection) events. <br>• The source side of the connection is the affected endpoint (SourceHostname = DESKTOP-O153T4R.localdomain), so the adversary is on the other side: the destination. <br>• The answer is the value of DestinationIp. |
 | What is the hostname of the affected endpoint? | `DESKTOP-O153T4R` | • In the same Event ID 3 event, the affected endpoint is in SourceHostname: DESKTOP-O153T4R.localdomain. <br>• This is the full name (FQDN: hostname + domain). The question asks only for the hostname, which is the first part, before the first dot: DESKTOP-O153T4R. |
 | What is the hostname of the C2 server connecting to the endpoint? | `empirec2` | • In the same Event ID 3 event, the C2 server is the other side of the connection, the destination. <br>• The answer is the value of DestinationHostname. |
-| Where in the registry was the payload stored? | `HKLM\SOFTWARE\Microsoft\Network\debug` |
-| PowerShell launch code | `"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -c "$x=$((gp HKLM:Software\Microsoft\Network debug).debug);start -Win Hidden -A \"-enc $x\" powershell";exit;` |
+| Where in the registry was the payload stored? | `HKLM\SOFTWARE\Microsoft\Network\debug` | • A registry location is only found in Registry events, so I filtered by Event ID 13 (registry value set). There were two events, both at 2/12/2018 9:15:57 AM, both with Image = powershell.exe: *See table below* <br>• Details shows the data that was written to the registry. In Event 1, Details holds a long encoded string (Base64): the payload itself, not a readable command. <br>• So the place where the payload was stored is the TargetObject of Event 1. <br>• The PowerShell command in Event 2 confirms this: it reads the payload from exactly this location (gp HKLM:Software\Microsoft\Network debug reads the debug value). |
+| What PowerShell launch code was used to launch the payload? | `"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -c "$x=$((gp HKLM:Software\Microsoft\Network debug).debug);start -Win Hidden -A \"-enc $x\" powershell";exit;` | • The launch code is found in Event 2 in the table from the previous question: the answer is the value of its Details field. <br>• Unlike Event 1, its Details is a readable PowerShell command, not encoded data. <br>• The command reads the payload from the location found in the previous question (gp HKLM:Software\Microsoft\Network debug), and then runs it in a new hidden PowerShell (start -Win Hidden -A "-enc $x" powershell). This is what makes it the code that launches the payload. |
 
-- **Hostname vs FQDN:** `DESKTOP-O153T4R.localdomain` is the FQDN (Fully Qualified Domain Name). The hostname is only the first part. `DESKTOP-` + 7 random characters is the default name Windows gives a new installation.
-- **Two Event ID 13 events** showed two parts of a **fileless** attack:
-  1. **Storage:** `TargetObject = HKLM\SOFTWARE\Microsoft\Network\debug`, with `Details` = a long **Base64** string (`SQBGACgAJABQAFMAVgBl...`). The payload event is the one whose `Details` holds the encoded code.
-  2. **Launcher:** the second event wrote the PowerShell launch code to `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe\Debugger`. **IFEO** (Image File Execution Options) with a `Debugger` value makes Windows run the "debugger" instead of `sethc.exe` (**Sticky Keys**, opened by pressing Shift five times, even on the logon screen). This is the "bouncer" in the title: a backdoor at the login screen (MITRE T1546.008 / T1546.012).
-- **Breaking down the launch code:**
+The table for the question: `Where in the registry was the payload stored?`
+|  | TargetObject | Details |
+|---|---|---|
+| Event 1 | HKLM\SOFTWARE\Microsoft\Network\debug | SQBGACgAJABQAFMAVgBlAFIAUwBJAE8ATgBUAEEAYgBMAGUA... (a long encoded string) |
+| Event 2 | HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe\Debugger | A readable PowerShell command |
+
+- **Breaking down the launch code** (`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -c "$x=$((gp HKLM:Software\Microsoft\Network debug).debug);start -Win Hidden -A \"-enc $x\" powershell";exit;`):
   - `gp` = `Get-ItemProperty`: reads the `debug` value into `$x`.
   - `start` = `Start-Process`, with `-Win Hidden` (no window) and `-A "-enc $x"`: runs a new hidden PowerShell with the Base64 payload.
   - `exit` closes the first PowerShell.
