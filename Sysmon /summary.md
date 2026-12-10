@@ -566,24 +566,24 @@ The `dir /r` output from the room shows this clearly:
 <TargetFilename condition="end with">.bat</TargetFilename>
 ```
 
-- **Condition 1** -
+- `Condition 1 - contains Downloads`
 	- ​​What it says: Record ADS creation if the TargetFilename contains the word Downloads
 	- What it captures:
 		- **Almost every download** to the Downloads folder, because every downloaded file receives a Zone.Identifier stream. This records every downloaded file, along with its **hash**, which can be checked in VirusTotal (a service for checking files, URLs, domains, and IP addresses to see if they are malicious).
 		- **Hidden stream** created on a file in the Downloads folder.
 Note: Without slashes (\Downloads\), the condition matches any path where the word appears, for example a folder called OldDownloads. This adds a bit of noise, but in the include it doesn't hide anything.
 
-- **Condition 2** -
+- `Condition 2 - contains Temp\7z`
 	- ​​What it says: Record the creation of an ADS if the TargetFilename contains the text Temp\7z.
    	- What it captures: Files opened from an archive in 7-Zip. When you open a file directly from an archive, the software first extracts it to a temporary folder—located within the Temp directory—whose name begins with "7z". For example: `C:\Users\Yahav\AppData\Local\Temp\7zO8A3F21C\invoice.exe`.	Attackers frequently send malware inside archives to bypass email attachment filtering. If 7-Zip is configured to propagate the "Mark of the Web" from the archive to the extracted files, a `Zone.Identifier` is created, and the condition catches them.
 
-- **Condition 3** -
+- `Condition 3 - end with .hta`
 	- ​​What it says: Record the creation of an ADS if the TargetFilename ends with .hta
 	- What it captures: When `TargetFilename` ends with the stream name—that is, when the stream itself ends in `.hta` (an HTA file hidden within an ADS):
 `C:\Users\Yahav\Documents\report.txt:evil.hta`
 As a reminder, an HTA is a file that resembles HTML but executes as an application via `mshta.exe`, without a sandbox.
 
-- **Condition 4** -
+- `Condition 4 - end with .bat`
 	- ​​What it says: Register the creation of an ADS if the TargetFilename ends with .bat
 	- What it captures: The same logic as in Condition 3, but using a Batch file (.bat)—a script of CMD commands that execute sequentially. In other words, a Batch script hidden within an ADS, for example: `notes.txt:run.bat`.
 
@@ -626,7 +626,7 @@ SwiftOnSecurity rule:
 
 This is Event ID 8 (CreateRemoteThread). The event shows PowerShell creating a thread within Notepad—a Process Injection attack, where malicious code runs inside a legitimate process.
 
-The Injector (Source): The process that created the thread \
+**The Injector (Source): The process that created the thread** \
 `SourceProcessGuid: {365abb72-0c16-...}` \
 The **unique identifier** of the injecting process. It is used to locate its **Event ID 1**, in order to determine **who initiated** it and with **what command line**.
 
@@ -635,19 +635,19 @@ The process that created the thread: PowerShell. \
 Attackers frequently use PowerShell because it is present on every computer and capable of performing almost any task, including injecting code into other processes. Legitimate tools that attackers exploit are known as LOLBins (Living off the Land Binaries). \
 The suspicious indicator: There is no legitimate reason for PowerShell to create a thread within Notepad.
 
-Target: The process in which the thread was created. \
-TargetProcessGuid: {365abb72-1256-...} \
+**Target: The process in which the thread was created** \
+`TargetProcessGuid: {365abb72-1256-...}` \
 The unique identifier of the process into which the injection occurred.
 
 `TargetImage: C:\Windows\System32\notepad.exe` \
 The victim: the real Notepad—and that is precisely the point: the malicious code will run disguised as a legitimate process. Notepad is ideal for attackers because it is present on every computer, is signed by Microsoft, and no one views it with suspicion.
 
-The three fields that reveal the injection: \
-1. StartAddress: 0x00560000 \
+**The three fields that reveal the injection:** \
+1. `StartAddress: 0x00560000` \
    **The memory address** from which the new thread starts running. The address **ends in 0000**, meaning it is "round". Windows gives blocks of memory that always start with a circular address, so this is probably the **beginning of a block of memory just allocated**. In other words: someone **allocated memory** in Notepad, **wrote code there**, then created a thread that starts running **exactly from the beginning of the block**. Such code is called **Shellcode**: a piece of raw machine code that is injected and runs directly from memory.
-3. StartModule: Empty \
+3. `StartModule: Empty` \
    The file (EXE or DLL) containing the starting address. In a normal process, any executing code originates from a **file loaded from the disk**, for example, `notepad.exe` or `kernel32.dll` and the filename would appear here. This field is empty, meaning **there is no file** associated with the address: **the code exists solely in memory**. This is the strongest indicator of injected code, similar to the "UNKNOWN" entry found in the CallTrace for Event ID 10.
-5. StartFunction: Empty \
+5. `StartFunction: Empty` \
    **Function name** at the starting address. This is also empty, for the same reason: there is no file, and therefore no function with a name.
 
 A thread itself is not malicious, because it is just a unit of execution. What is suspicious is **another process** creating a thread inside Notepad to run **foreign code**.
