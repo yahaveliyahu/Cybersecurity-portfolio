@@ -696,23 +696,20 @@ A file disguised as HTML executed code and evaded antivirus. The log had only Ev
 | Question | Answer | How I found it |
 |---|---|---|
 | What is the full path of the payload? | `C:\Users\IEUser\AppData\Local\Microsoft\Windows\Temporary Internet Files\Content.IE5\S97WTYG7\update.hta` | • I looked at the Event ID 1 event of mshta.exe. <br>• Its CommandLine contains two paths: <br> "C:\Windows\System32\mshta.exe" <br> "C:\Users\IEUser\...\S97WTYG7\update.hta" <br>• The first path is the program that ran (the same as Image). The second path is the file it was asked to run, which is the payload.|
-| File the payload masked itself as | `C:\Users\IEUser\Downloads\update.html` | The `ParentCommandLine` of mshta: `iexplore.exe` opened `update.html` |
-| Signed binary that executed the payload | `C:\Windows\System32\mshta.exe` | The `Image` of the same event. **mshta.exe** (Microsoft HTML Application Host) is Microsoft-signed, a LOLBin, and runs HTA without a sandbox (MITRE **T1218.005**) |
-| IP of the adversary | `10.0.2.18` | Event ID 3, `Initiated: true`, so the attacker is the **destination** (`DestinationIp`) |
-| Back connect port | `4443` | `DestinationPort` of the same event (the attacker's listener). `SourcePort` 49159 is ephemeral |
-
-The chain: `iexplore.exe update.html` → `mshta.exe update.hta` → connection from `IEWIN7` (10.0.2.13) to 10.0.2.18:4443.
-There was **no Event ID 11** in the log, yet the files clearly existed (they appear in command lines). **The absence of an event does not mean the action did not happen**: it can be caused by the config, by filtering, or by the time range of the log.
+| What is the full path of the file the payload masked itself as? | `C:\Users\IEUser\Downloads\update.html` | • There was no Event ID 11, so I checked the ParentCommandLine of the same mshta.exe event: <br> "C:\Program Files\Internet Explorer\iexplore.exe" C:\Users\IEUser\Downloads\update.html <br>• The first path is the parent program (Internet Explorer). The second path is the file it opened: the HTML file that the payload masked itself as. <br>• The chain: iexplore.exe opened update.html → mshta.exe ran update.hta.|
+| What signed binary executed the payload? | `C:\Windows\System32\mshta.exe` | In the same Event ID 1 event, the program that ran the payload is the Image field. |
+| What is the IP of the adversary? | `10.0.2.18` | Event ID 3, `Initiated: true`, so the attacker is the **destination** (`DestinationIp`) |
+| What back connect port is used? | `4443` | I looked at the Event ID 3 (network connection) event and saw that: the 'Initiated' value is 'true', which means that the infected machine (IEWIN7) started the connection, so the adversary is the destination. Therefore, the adversary's IP is DestinationIp, and the back connect port is DestinationPort. |
 
 ### Investigation 3.1 – "Where's the bouncer when you need him"
-The adversary set up persistence and continued to move through the network.
+The adversary set up persistence on endpoints while moving through the network.
 
-| Question | Answer |
-|---|---|
-| IP of the suspected adversary | `172.30.1.253` |
-| Hostname of the affected endpoint | `DESKTOP-O153T4R` |
-| Hostname of the C2 server | `empirec2` |
-| Where the payload was stored in the Registry | `HKLM\SOFTWARE\Microsoft\Network\debug` |
+| Question | Answer | How I found it |
+|---|---|---|
+| What is the IP of the suspected adversary? | `172.30.1.253` | • An IP address is only found in network events, so I looked at the Event ID 3 (network connection) events. <br>• The source side of the connection is the affected endpoint (SourceHostname = DESKTOP-O153T4R.localdomain), so the adversary is on the other side: the destination. <br>• The answer is the value of DestinationIp. |
+| What is the hostname of the affected endpoint? | `DESKTOP-O153T4R` | • In the same Event ID 3 event, the affected endpoint is in SourceHostname: DESKTOP-O153T4R.localdomain. <br>• This is the full name (FQDN: hostname + domain). The question asks only for the hostname, which is the first part, before the first dot: DESKTOP-O153T4R. |
+| What is the hostname of the C2 server connecting to the endpoint? | `empirec2` | • In the same Event ID 3 event, the C2 server is the other side of the connection, the destination. <br>• The answer is the value of DestinationHostname. |
+| Where in the registry was the payload stored? | `HKLM\SOFTWARE\Microsoft\Network\debug` |
 | PowerShell launch code | `"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -c "$x=$((gp HKLM:Software\Microsoft\Network debug).debug);start -Win Hidden -A \"-enc $x\" powershell";exit;` |
 
 - **Hostname vs FQDN:** `DESKTOP-O153T4R.localdomain` is the FQDN (Fully Qualified Domain Name). The hostname is only the first part. `DESKTOP-` + 7 random characters is the default name Windows gives a new installation.
