@@ -779,8 +779,8 @@ The table for the question: `Where in the registry was the payload stored?`
      		- `/c`: Run the command that follows me, and then close.
      		- `more`: A command that extracts text content
      		- `<`: Take the input from the file on the right.
-     		- `c:\users\q\AppData:blah.txt`: The ADS: a hidden stream named `blah.txt`, attached to the `AppData` folder. The payload is stored here, encoded in Base64.
-         		- An **Event ID 10** showed `schtasks.exe` accessing `lsass.exe`. A task-scheduling tool has no legitimate reason to access the credential process, which points to injected code doing credential access.
+     		- `c:\users\q\AppData:blah.txt`: The ADS: a hidden stream named `blah.txt`, attached to the `AppData` folder. The payload is stored here, encoded in Base64. \
+         	An **Event ID 10** showed `schtasks.exe` accessing `lsass.exe`. A task-scheduling tool has no legitimate reason to access the credential process, which points to injected code doing credential access.
      		- `$( ... )`: Returns what the command outputted—that is, the content of the ADS.
 		**So, Layer 1 says:** "Read what is written in the hidden stream" → A Base64-encoded text is received.
 		- Layer 2 - Base64 Decoding: `[Convert]::FromBase64String( ... )` \
