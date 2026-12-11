@@ -737,7 +737,7 @@ The table for the question: `Where in the registry was the payload stored?`
       	- `\"-enc $x\"`: The parameter itself: -enc ("the code is Base64-encoded; decode and execute it"), followed by $x—the code from the Registry.
       	- `powershell`: Which process to launch: Launch a new PowerShell process (so that the malicious code continues to run separately in the background—without a window and without the user noticing).
   So, command 2 says: Launch a new, hidden PowerShell instance, and have it execute the encoded code from $x.
-- `exit`: It closes the first PowerShell instance. Having fulfilled its role (reading and executing), the malicious code continues to run within a second, hidden PowerShell instance. This ensures that no open window or unnecessary process remains.
+	- `exit`: It closes the first PowerShell instance. Having fulfilled its role (reading and executing), the malicious code continues to run within a second, hidden PowerShell instance. This ensures that no open window or unnecessary process remains.
 
 - `SQBGACgAJABQAFMAVgBlAFIAUwBJAE8ATgBUAEEAYgBMAGUA...`
 	- **What was found:** In the Registry, within the `Details` field, there was a long, unreadable sequence. This is the malicious code itself, albeit disguised.
