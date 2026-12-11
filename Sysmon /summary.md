@@ -587,7 +587,7 @@ As a reminder, an HTA is a file that resembles HTML but executes as an applicati
 	- ​​What it says: Register the creation of an ADS if the TargetFilename ends with .bat
 	- What it captures: The same logic as in Condition 3, but using a Batch file (.bat)—a script of CMD commands that execute sequentially. In other words, a Batch script hidden within an ADS, for example: `notes.txt:run.bat`.
 
-<img width="824" height="359" alt="detection Evasion Techniques" src="https://github.com/user-attachments/assets/5085211e-92fc-4ac1-ab5c-94a401e20780" />
+<img width="638" height="359" alt="detection Evasion Techniques" src="https://github.com/user-attachments/assets/5085211e-92fc-4ac1-ab5c-94a401e20780" />
 
 `Image: C:\Windows\system32\WindowsPowerShell\v1.0\PowerShell_ISE.exe` \
 The process that created the ADS. \
