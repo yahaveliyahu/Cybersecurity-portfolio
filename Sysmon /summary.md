@@ -728,15 +728,15 @@ The table for the question: `Where in the registry was the payload stored?`
   	  	- `debug`: The name of the entry being read from the key
   	  	- `( ... ).debug`: The command returns a "package" of information. `.debug` extracts only the `debug` value from it—that is, the encoded code (SQBGACg...)
   	  	- `$( ... )`: Calculates the contents and returns the result
-  	  	- `$x=`: Stores the result in a variable named $x
-  	So, command 1 says: "Read the data for the 'debug' value from the key HKLM\SOFTWARE\Microsoft\Network, and store it in $x." Now, $x contains the obfuscated code.
+  	  	- `$x=`: Stores the result in a variable named $x \
+	So, command 1 says: "Read the data for the 'debug' value from the key HKLM\SOFTWARE\Microsoft\Network, and store it in $x." Now, $x contains the obfuscated code.
 	- Command 2: Executing the payload: `start -Win Hidden -A \"-enc $x\" powershell`
  		- `start`: Short for Start-Process: a command that launches a new process
    		- `-Win Hidden`: Short for -WindowStyle Hidden: run it without a window, so the user doesn't see anything.
      	- `-A`: Short for ArgumentList: The parameters passed to the new process
       	- `\"-enc $x\"`: The parameter itself: -enc ("the code is Base64-encoded; decode and execute it"), followed by $x—the code from the Registry.
-      	- `powershell`: Which process to launch: Launch a new PowerShell process (so that the malicious code continues to run separately in the background—without a window and without the user noticing).
-  So, command 2 says: Launch a new, hidden PowerShell instance, and have it execute the encoded code from $x.
+      	- `powershell`: Which process to launch: Launch a new PowerShell process (so that the malicious code continues to run separately in the background—without a window and without the user noticing). \
+    So, command 2 says: Launch a new, hidden PowerShell instance, and have it execute the encoded code from $x.
 	- `exit`: It closes the first PowerShell instance. Having fulfilled its role (reading and executing), the malicious code continues to run within a second, hidden PowerShell instance. This ensures that no open window or unnecessary process remains.
 
 - `SQBGACgAJABQAFMAVgBlAFIAUwBJAE8ATgBUAEEAYgBMAGUA...`
