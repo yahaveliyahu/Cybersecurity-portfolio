@@ -748,49 +748,71 @@ The table for the question: `Where in the registry was the payload stored?`
  
 ### Investigation 3.2
 
-| Question | Answer |
-|---|---|
-| IP of the adversary | `172.168.103.188` |
-| Full path of the payload location | `c:\users\q\AppData:blah.txt` |
-| Full command used to create the scheduled task | `"C:\WINDOWS\system32\schtasks.exe" /Create /F /SC DAILY /ST 09:00 /TN Updater /TR "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NonI -W hidden -c \"IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String($(cmd /c ''more < c:\users\q\AppData:blah.txt'''))))\""` |
-| Process accessed by schtasks.exe (suspicious) | `lsass.exe` |
-
-- The adversary's IP came from an Event ID 3 with `Initiated: true`, from `DESKTOP-O153T4R` to `172.168.103.188` on port **80** (`DestinationHostname: ACA867BC.ipt.aol.com`).
-- **`schtasks.exe`** creates **Scheduled Tasks** (commands that Windows runs automatically), which is a persistence technique (MITRE **T1053.005**). Its whole definition was passed as parameters, so it appears in the `CommandLine` of **Event ID 1**.
-- **Peeling the command layer by layer:**
-  - `/Create` creates the task, `/TN Updater` is the task name, and `/SC DAILY /ST 09:00` means every day at 09:00.
-  - `/TR` is what the task runs: a hidden PowerShell.
-  - `IEX` (Invoke-Expression) runs text as code, `FromBase64String` decodes Base64, and `UNICODE.GetString` turns the bytes back into text.
-  - `cmd /c 'more < c:\users\q\AppData:blah.txt'` **reads** the stored payload.
-- The path appears after **`more <`**: `more` outputs content, and `<` takes the input from a file. The command that runs the payload must point to where the payload is stored.
-- The second colon (after the folder `AppData`) is **ADS syntax**: a hidden stream named `blah.txt` attached to a **folder**.
-- An **Event ID 10** showed `schtasks.exe` accessing `lsass.exe`. A task-scheduling tool has no legitimate reason to access the credential process, which points to injected code doing credential access.
-
-**Same pattern in 3.1 and 3.2:**
-
-| | 3.1 | 3.2 |
+| Question | Answer | How I found it |
 |---|---|---|
-| Storage | Registry value | ADS on a folder |
-| Launcher | IFEO Debugger (Sticky Keys) | Scheduled Task |
-| How the launcher reads the payload | `gp HKLM:...` | `more < ...` |
+| What is the IP of the adversary? | `172.168.103.188` | • I looked at the Event ID 3 (network connection) events: <br>• Initiated: true, so the adversary is the DestinationIp. |
+| What is the full path of the payload location? | `c:\users\q\AppData:blah.txt` | • The payload has to be run by some command, and that command must point to where the payload is stored. Commands and their parameters appear in the CommandLine of process creation events, so I filtered by Event ID 1. <br>• I found the event of schtasks.exe (Description: Task Scheduler Configuration Tool, User: DESKTOP-O153T4R\q, CurrentDirectory: C:\Users\q\). Its CommandLine defines a task that runs a hidden PowerShell. <br>• The payload location is at the end of this CommandLine, right after more <: <br> cmd /c 'more < <br> c:\users\q\AppData:blah.txt' <br>• more < reads the content of a file, so the path after it is the place the command reads the payload from: the payload location. <br>• The colon after the folder name AppData shows that the payload is stored in an Alternate Data Stream named blah.txt, attached to the AppData folder. |
+| What was the full command used to create the scheduled task? | `"C:\WINDOWS\system32\schtasks.exe" /Create /F /SC DAILY /ST 09:00 /TN Updater /TR "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NonI -W hidden -c \"IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String($(cmd /c ''more < c:\users\q\AppData:blah.txt'''))))\""` | • This is the same Event ID 1 event of schtasks.exe from the previous question. <br>• schtasks.exe is the Windows tool that creates scheduled tasks, and the `/Create` parameter in its command line means "create a task". So this event is the creation of the task. <br>• The full command used to create the task is the value of its `CommandLine` field. |
+| What process was accessed by schtasks.exe that would be considered suspicious behavior? | `lsass.exe` | • "Accessed" points to Event ID 10 (Process Access). <br>• In the event where SourceImage = schtasks.exe, the answer is the TargetImage. |
 
-To find where a payload is stored, **find the command that loads it**.
+- **Peeling the command layer by layer:** `"C:\WINDOWS\system32\schtasks.exe" /Create /F /SC DAILY /ST 09:00 /TN Updater /TR "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NonI -W hidden -c \"IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String($(cmd /c ''more < c:\users\q\AppData:blah.txt'''))))\""`
+- ​​What it says: Create a scheduled task named "Updater" that runs daily at 09:00, launching a hidden PowerShell instance that reads obfuscated code from an ADS (Alternate Data Stream), decodes it, and executes it.
+- The command consists of two parts:
+  	- Part 1: Defining the Task - `"C:\WINDOWS\system32\schtasks.exe" /Create /F /SC DAILY /ST 09:00 /TN Updater /TR`:
+  		- `"C:\WINDOWS\system32\schtasks.exe"`: The software: schtasks.exe, a Windows tool for creating and managing Scheduled Tasks (commands that Windows runs automatically at a set time).
+  	 	- `/Create`: Create a new task
+  	  	- `/F`: Force: Create it even if a task with the same name already exists (overwrite it without asking)
+  	  	- `/SC DAILY`: Schedule: The frequency is every day.
+  	  	- `/ST 09:00`: Start Time: At 09:00
+  	  	- `/TN Updater`: Task Name: The task is named "Updater"—a name chosen to make it appear like an innocuous update.
+  	  	- `/TR "..."`: Task Run: The command that the task will execute. Everything inside the quotation marks.
+  **So, Part 1 says:** Create a task named Updater that runs every day at 09:00 and executes the following command.
+	- Part 2: The command that the task runs (/TR) - `powershell.exe -NonI -W hidden -c \"IEX ( ... )\"`
+ 		- `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`: The software: PowerShell
+   		- `-NonI`: Short for -NonInteractive: PowerShell will not pause to ask the user questions, but will instead run to completion on its own.
+     	- `-W hidden`: Short for -WindowStyle Hidden: no window, so the user doesn't see anything
+      	- `-c`: Command shorthand: "Run the code that follows me"
+      	**The code within PowerShell**: `"IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String($(cmd /c ''more < c:\users\q\AppData:blah.txt'''))))`
+	  	- Here there are **four layers** one inside the other. They are read **from the inside out**, because this is the order in which the computer runs them:
+		- Layer 1 (innermost): Reading the content from the ADS: `$(cmd /c 'more < c:\users\q\AppData:blah.txt')`
+  			- `cmd`: Launches the standard Windows command line
+     		- `/c`: Run the command that follows me, and then close.
+     		- `more`: A command that extracts text content
+     		- `<`: Take the input from the file on the right.
+     		- `c:\users\q\AppData:blah.txt`: The ADS: a hidden stream named `blah.txt`, attached to the `AppData` folder. The payload is stored here, encoded in Base64.
+         		- An **Event ID 10** showed `schtasks.exe` accessing `lsass.exe`. A task-scheduling tool has no legitimate reason to access the credential process, which points to injected code doing credential access.
+     		- `$( ... )`: Returns what the command outputted—that is, the content of the ADS.
+		**So, Layer 1 says:** "Read what is written in the hidden stream" → A Base64-encoded text is received.
+		- Layer 2 - Base64 Decoding: `[Convert]::FromBase64String( ... )` \
+    	Decodes the Base64 text back into bytes: the original data, before the obfuscation.
+		- Layer 3 - Converting Bytes into Text: `[Text.Encoding]::UNICODE.GetString( ... )` \
+    	Converts the bytes back into plain text, using UTF-16LE (the format in which Windows stores text). Now, the PowerShell code is readable.
+		- Layer 4 (outermost): Code execution: `IEX ( ... )` \
+    	IEX is short for Invoke-Expression—a command that takes text and executes it as code. In this case, it executes the decoded code, i.e., the payload.
+ 
+Why did the attacker set it up this way?
+- Persistence: The task runs daily, ensuring the payload continues to execute even after a restart.
+- Concealment via ADS: The payload is stored in an Alternate Data Stream (ADS) attached to a folder, making it invisible in File Explorer.
+- Obfuscation via Base64: Even if someone discovers the stream, they will only see gibberish.
+- Hidden window (-W hidden) and no prompts (-NonI): The user sees nothing.
+- Innocuous name (Updater): The task appears as a standard update within the Windows Task Scheduler.
 
 ### Investigation 4 – "Mom look! I built a botnet!"
+Scenario: the adversary may have set up C2 communications on some endpoints.
 
-| Question | Answer |
-|---|---|
-| IP of the adversary | `172.30.1.253` |
-| Port the adversary is operating on | `80` |
-| C2 the adversary is utilizing | **Empire** |
+| Question | Answer | How I found it |
+|---|---|---|
+| What is the IP of the adversary? | `172.30.1.253` | • An IP address is only found in network events, and this log had only Event ID 3 events (no Event ID 1), so I compared the Event ID 3 events by their fields. <br>• Initiated: true means the endpoint (DESKTOP-O153T4R) started the connection, so the adversary is the destination. <br>• The answer is the value of DestinationIp. |
+| What port is the adversary operating on? | `80` | • In the same Event ID 3 event, the adversary is the destination of the connection (Initiated: true). <br>• The port the adversary is operating on is the port the connection goes to on its side: the value of DestinationPort. <br>• SourcePort (49867) is the port on the endpoint's side, so it is not the answer. |
+| What C2 is the adversary utilizing? | **Empire** | • In the same Event ID 3 event, the name of the adversary's server is in DestinationHostname: empirec2. <br>• The name is built from two parts: empire + c2 ("the C2 server of Empire"). The question asks for the C2 itself, so the answer is the tool name: Empire. <br>• The destination IP (172.30.1.253) and hostname (empirec2) are the same as in Investigation 3.1, and the source is the same endpoint (DESKTOP-O153T4R). |
 
-- The log had only Event ID 3. Without Event ID 1, I compared the Event ID 3 events by `Image`, `DestinationIp`, `DestinationHostname`, `DestinationPort`, `Initiated`, and timing, and looked for repeated connections to the same destination (beaconing).
-- `DESKTOP-O153T4R.localdomain` (172.16.199.179) connected out to `172.30.1.253:80`, with **`DestinationHostname: empirec2`**. The name is "empire" + "c2", so the tool is **Empire**.
-- **PowerShell Empire** is an open-source C2 / post-exploitation framework. Its agent is written entirely in **PowerShell** and runs in memory:
-  1. A listener runs on the C2 server.
-  2. A Base64 `-enc` launcher runs on the victim.
-  3. The agent beacons to the server.
-- The same IP and C2 hostname as in Investigation 3.1 show that all the investigations describe **one adversary**: initial access, persistence (3.1, 3.2), and C2 communication (4).
+### How I Approached the Questions
+- **Match the question to the event type:** a registry key → Event ID 12/13, a raw disk read → Event ID 9, an executed exe → Event ID 1, an IP or port → Event ID 3, a process being accessed → Event ID 10.
+- **Match the question to the field:** a program that ran → Image, a file passed to a program → CommandLine, the program that started it → ParentImage / ParentCommandLine, a registry location → TargetObject, data written to the registry → Details.
+- **In a command line, the first path is the program and the rest are its parameters.** A payload file passed to a program appears as a parameter.
+- **In network events, check Initiated first.** If it is true, the endpoint started the connection, so the adversary is the destination (DestinationIp, DestinationPort, DestinationHostname).
+- **Use parent-child links (ParentImage) to build the process chain** and separate unrelated events.
+- **When an event type is missing from the log, look for the same information in other fields**, for example ParentCommandLine in Investigation 2 and the CommandLine of schtasks.exe in Investigation 3.2.
 
 ---
 
