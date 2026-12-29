@@ -412,7 +412,7 @@ I used `cd`, `dir`, and `type` to navigate from the root of the C drive, locate 
 
 ---
 
-## Task 5: Task and Process Management
+## Task and Process Management
 
 These commands provide functionality similar to Task Manager.
 
