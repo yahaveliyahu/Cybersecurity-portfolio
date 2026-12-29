@@ -290,7 +290,7 @@ The addresses associated with `example.com`:
 - `1.1.1.1`: The specific DNS server to query, overriding the default server configured on the computer. This change applies only to this specific command. - **`Server: one.one.one.one`** and **`Address: 1.1.1.1`**
 The name and address of the server that responded this time: a public DNS server operated by Cloudflare.
 
-## Why query two servers?
+**Why query two servers?** \
 Comparing the results helps determine whether the issue lies with your DNS server:
 
 | Your Server | `1.1.1.1` | What this suggests |
