@@ -217,7 +217,7 @@ over a maximum of 30 hops:
 Trace complete.
 ```
 
-**Explanation of the output:**
+**Explanation of the output:** \
 **The Header**
 - **`Tracing route to example.com [93.184.215.14]`**: The destination and its IP address.
 - **`over a maximum of 30 hops`**: The command will check up to 30 hops (intermediate nodes). This is the default setting.
