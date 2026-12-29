@@ -143,36 +143,228 @@ The computer will request an extension before the lease expires, typically halfw
 - **`NetBIOS over TCP/IP: Enabled`** - NetBIOS is a legacy interface that allows Windows computers to locate one another by name and communicate within a local network. "Over TCP/IP" indicates that it operates on top of TCP/IP—the foundational protocols for modern networking.
 - **Security Note:** An attacker on the local network could respond to a name resolution request, impersonating the legitimate host. This could trick the victim into sending authentication credentials (a password hash) to the attacker. Consequently, it is recommended to disable this feature when it is not required.
 
-
-
-
-
-
-        
 ### Testing Connectivity
 **`ping target_name`** sends ICMP packets to a target and waits for replies.  
 It shows whether the target is reachable, how many packets were lost, and the round-trip time.
 
-**`tracert target_name`** (trace route) displays the routers on the way to the target.  
-It relies on routers sending a notification when they drop a packet whose time-to-live (TTL) has reached zero. Routers that do not respond appear as `Request timed out`.
+```text
+C:\>ping example.com
+Pinging example.com [93.184.215.14] with 32 bytes of data:
+Reply from 93.184.215.14: bytes=32 time=78ms TTL=52
+Reply from 93.184.215.14: bytes=32 time=78ms TTL=52
+Reply from 93.184.215.14: bytes=32 time=78ms TTL=52
+Reply from 93.184.215.14: bytes=32 time=78ms TTL=52
+Ping statistics for 93.184.215.14:
+    Packets: Sent = 4, Received = 4, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 78ms, Maximum = 78ms, Average = 78ms
+```
+
+`ping` is a command that checks whether another computer on the network is responding, and how long it takes for the response to arrive.
+
+The command sends messages using ICMP, a protocol designed for network diagnostics and error reporting. The message sent is called an "Echo Request," and the response is called an "Echo Reply."
+
+**Explanation of the output:**
+- **`Pinging example.com [93.184.215.14] with 32 bytes of data:`**
+   - `[93.184.215.14]`: The IP address of `example.com`. The computer had to translate the domain name into an IP address before sending the request; this line confirms that the translation was successful.
+   - `32 bytes of data`: The amount of data contained in each message. This is the default setting in Windows.
+- **`Reply from 93.184.215.14: bytes=32 time=78ms TTL=52`**
+   - `Reply from 93.184.215.14`: The address from which the response was received.
+   - `bytes=32`: The response returned the same 32 bytes that were originally sent.
+   - `time=78ms`: The round-trip time—the duration from sending the request to receiving the response—measured in milliseconds.
+   - `TTL=52`: Stands for "Time To Live." This is a value set by the sender; each router along the path decrements this number by 1. If the value reaches 0, the message is discarded, preventing it from circulating on the network indefinitely. The 52 is what remains in the **reply** when it reaches you. A common starting value is 64; if that were the case here, the reply passed through 12 routers (64 minus 52).
+
+**The next three `Reply` lines** - Windows sends 4 messages by default, resulting in 4 replies. The time is identical for all of them, indicating that the connection was stable during the test.
+
+- **`Ping statistics for 93.184.215.14:`** - A header summarizing the test conducted against this address.
+- **`Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)`** - A "packet" is a unit of data sent over a network.
+- **`Approximate round trip times in milli-seconds:`** - A header for the following line: estimated round-trip times, measured in milliseconds.
+- **`Minimum = 78ms, Maximum = 78ms, Average = 78ms`** - The shortest, longest, and average times. A large gap between the minimum and maximum values ​​indicates an unstable connection.
+
+**Other possible results**
+
+| Message | Meaning |
+|---|---|
+| `Request timed out` | No reply arrived within the allotted time. The destination might be offline, or a firewall (a component that filters network traffic) may be blocking ICMP. |
+| `Destination host unreachable` | Your computer or an intermediate router could not find a path to the destination |
+| `Ping request could not find host` | The name could not be resolved to an IP address: a DNS issue or an error in the name |
+
+**Note:** The absence of a response to a `ping` does not prove that the server is down. Some servers block ICMP, even though their websites function normally.
+        
+
+**`tracert target_name`** (trace route) displays the routers on the way to the target. It relies on routers sending a notification when they drop a packet whose time-to-live (TTL) has reached zero. Routers that do not respond appear as `Request timed out`.
+
+```text
+C:\>tracert example.com
+Tracing route to example.com [93.184.215.14]
+over a maximum of 30 hops:
+  1    59 ms    32 ms    42 ms  ec2-3-248-240-3.eu-west-1.compute.amazonaws.com [3.248.240.3]
+  2     *        *        *     Request timed out.
+  3     *        *        *     Request timed out.
+  4     *        *        *     Request timed out.
+  5     *        *        *     Request timed out.
+  6     *        *        *     Request timed out.
+  7     *        *        *     Request timed out.
+  8     *        *        *     Request timed out.
+  9    <1 ms    13 ms    <1 ms  100.100.2.56
+ 10    15 ms    11 ms    11 ms  ae-42.a03.londen12.uk.bb.gin.ntt.net [131.103.117.104]
+ 11    17 ms    11 ms    12 ms  ae-14.r20.londen12.uk.bb.gin.ntt.net [129.250.3.248]
+ 12    81 ms    80 ms    80 ms  ae-7.r20.nwrknj03.us.bb.gin.ntt.net [129.250.6.147]
+ 13    83 ms    83 ms    86 ms  ae-0.a02.nycmny17.us.bb.gin.ntt.net [129.250.3.9]
+ 14    79 ms    79 ms    96 ms  ce-0-3-0.a02.nycmny17.us.ce.gin.ntt.net [128.241.1.14]
+ 15    81 ms    86 ms    79 ms  ae-67.core1.nyd.edgecastcdn.net [152.195.68.135]
+ 16    78 ms    78 ms    78 ms  93.184.215.14
+Trace complete.
+```
+
+**Explanation of the output:**
+**The Header**
+- **`Tracing route to example.com [93.184.215.14]`**: The destination and its IP address.
+- **`over a maximum of 30 hops`**: The command will check up to 30 hops (intermediate nodes). This is the default setting.
+
+**Line Structure**
+`1    59 ms    32 ms    42 ms  ec2-3-248-240-3... [3.248.240.3]`
+   - `1`: The hop number.
+   - The three time values: 3 messages are sent to each hop, and the round-trip time is measured for each one.
+   - At the end: The router's name (if found in DNS) and its IP address.
+
+**The Hops**
+- **1:** An AWS router in Ireland (`eu-west-1`).
+- **2–8, `* * * Request timed out`:** Each `*` represents a message for which no response was received within the allotted time. These routers forwarded the data (as evidenced by the fact that subsequent hops responded), but they are likely configured either not to send "Time Exceeded" messages or to have such messages blocked.
+- **9, `100.100.2.56`:** An address from a range reserved for internal use by network providers (`100.64.0.0/10`); it is likely still within the AWS network. No name appears here because none was found in DNS.
+- `<1 ms` means less than one-thousandth of a second. - **10–11, `londen12.uk`:** Routers in London belonging to NTT, a telecommunications company that operates an international network.
+- **12, `nwrknj03.us`:** An NTT router in Newark, New Jersey. The time jumped from approximately 12ms to about 80ms due to the distance between the UK and the US.
+- **13–14, `nycmny17.us`:** NTT routers in New York.
+- **15, `edgecastcdn.net`:** An Edgecast router—part of a CDN (Content Delivery Network)—consisting of servers distributed globally that deliver website content from a location close to the user.
+- **16, `93.184.215.14`:** The destination responded. 78ms—consistent with the `ping` result.
+
+**Notes**
+- **Hop 1 is slower than Hop 9:** Each hop is measured individually, and routers often assign low priority to generating these types of responses. Therefore, a high latency at a single hop does not necessarily indicate a malfunction.
+- **The `ping` test showed 12 hops, while this trace shows 15 hops before the destination:** The `ping` calculation assumed an initial TTL of 64 and measured the **return** path. `tracert` displays the **outbound** (forward) path; these two paths can differ.
+- If an `*` appears from a specific hop **all the way to the end**, it is possible that the communication is being blocked after the last responsive hop, or that a firewall is preventing the probe.
+- If an `*` appears only in the middle—as seen here—it is generally not an indication of a fault.
+        
 
 ### DNS Lookup
-**`nslookup`** finds the IP address of a host or domain:
+**`nslookup`** sends a query to a DNS server and displays the response: which IP address corresponds to a specific name.
 - `nslookup example.com` – Uses the default DNS server
 - `nslookup example.com 1.1.1.1` – Uses a specific DNS server, in this case `1.1.1.1`
 
+```text
+C:\>nslookup example.com
+Server:  ip-10-0-0-2.eu-west-1.compute.internal
+Address:  10.0.0.2
+Non-authoritative answer:
+Name:    example.com
+Addresses:  2606:2800:21f:cb07:6820:80da:af6b:8b2c
+          93.184.215.14
+
+         
+C:>nslookup example.com 1.1.1.1
+Server:  one.one.one.one
+Address:  1.1.1.1
+Non-authoritative answer:
+Name:    example.com
+Addresses:  2606:2800:21f:cb07:6820:80da:af6b:8b2c
+          93.184.215.14
+```
+
+**Explanation of the output:**
+
+**The First Command: `nslookup example.com`**
+- No specific server was designated for the query, so the system defaults to the DNS server configured on the computer.
+- **`Server: ip-10-0-0-2.eu-west-1.compute.internal`**
+The name of the DNS server that provided the response. This is an internal AWS server.
+- **`Address: 10.0.0.2`**
+The IP address of the DNS server.
+- **`Non-authoritative answer:`**
+Every domain has designated DNS servers that hold its official records; these are known as "authoritative" servers. In this case, the response came from a different server—one that retrieved the information from the authoritative source and typically stores a temporary copy (a cache) to enable faster future responses.
+- **`Name: example.com`**
+The domain name for which the response was received.
+- **`Addresses:`**
+The addresses associated with `example.com`:
+- `2606:2800:21f:cb07:6820:80da:af6b:8b2c`: An IPv6 address. In DNS, this is stored as an **AAAA** record.
+- `93.184.215.14`: An IPv4 address. This is stored as an **A** record.
+
+**The Second Command: `nslookup example.com 1.1.1.1`**
+- `1.1.1.1`: The specific DNS server to query, overriding the default server configured on the computer. This change applies only to this specific command. - **`Server: one.one.one.one`** and **`Address: 1.1.1.1`**
+The name and address of the server that responded this time: a public DNS server operated by Cloudflare.
+
+## Why query two servers?
+Comparing the results helps determine whether the issue lies with your DNS server:
+
+| Your Server | `1.1.1.1` | What this suggests |
+|---|---|---|
+| Responds | Responds with the same result | Name resolution is working correctly; the issue likely lies elsewhere |
+| No response | Responds | The problem is with your DNS server |
+| No response | No response | The name is incorrect, or there is a network issue |
+| Responds | Responds with a different address | Could be an outdated record, or a website that returns different addresses based on location. <br> **Security note:** This could also indicate DNS Spoofing—a scenario where an attacker tricks a victim into receiving a fake address, redirecting them to the attacker's own website. |
+
 ### Connections and Ports
-**`netstat`** displays current network connections. Without options, it shows established connections only.
+**`netstat`** displays a computer's network connections and open ports. A port is a number that indicates which software program on the computer the data is intended for.
 
 | Option | Purpose |
 |---|---|
 | `-a` | Displays all established connections and listening ports |
-| `-b` | Displays the program behind each connection or port |
+| `-b` | Displays the program behind each connection or port. **Requires administrator privileges** |
 | `-o` | Displays the process ID (PID) |
-| `-n` | Displays addresses and ports as numbers |
+| `-n` | Displays addresses and ports as numbers, without resolving them into names |
 
-The options can be combined as `netstat -abon`. In the room's example, this showed that `sshd.exe` was listening on port 22 (SSH), along with its PID.
+```text
+C:\>netstat -abon
+Active Connections
+  Proto  Local Address          Foreign Address        State           PID 
+  TCP    0.0.0.0:22             0.0.0.0:0              LISTENING       2116
+ [sshd.exe]
+  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       820
+  RpcSs 
+ [svchost.exe]
+[...]
+  TCP    0.0.0.0:49669          0.0.0.0:0              LISTENING       2036
+ [spoolsv.exe]
+  TCP    0.0.0.0:49670          0.0.0.0:0              LISTENING       584 
+ Can not obtain ownership information
+  TCP    0.0.0.0:49686          0.0.0.0:0              LISTENING       592
+ [lsass.exe]
+  TCP    10.10.230.237:22       10.11.81.126:53486     ESTABLISHED     2116 
+ [sshd.exe]
+ [...]
+ ```
 
+**Explanation of the output:**
+
+**The Columns**
+- **`Proto`**: The protocol. TCP establishes a connection before transferring data and ensures that everything arrives.
+- **`Local Address`**: The address and port on this computer.
+- **`Foreign Address`**: The address and port on the other end.
+- **`State`**: The connection state. `LISTENING` indicates that the software is waiting for connections, while `ESTABLISHED` indicates an active connection.
+- **`PID`**: The Process ID.
+
+In the `Local Address` column, the address `0.0.0.0` indicates that the software accepts connections via all of the computer's IPv4 addresses. In the `Foreign Address` column, `0.0.0.0:0` indicates that there is no remote party yet.
+
+**The Rows**
+- **Port 22, `[sshd.exe]`, PID 2116** - An SSH server—a protocol for remotely controlling a computer via a command line over an encrypted connection.
+- **Port 135, `RpcSs`, `[svchost.exe]`, PID 820**
+   - RPC (Remote Procedure Call) allows one program to trigger an action in another program, potentially on a different computer.
+   - `RpcSs` is the Windows service that manages this.
+   - `svchost.exe` is a process that runs Windows services; hence, the service name appears separately.
+
+**`[...]`** - Rows omitted from the output.
+
+- **Port 49669, `[spoolsv.exe]`, PID 2036** - Print Spooler—the service that manages the print queue.
+- **Port 49670, `Can not obtain ownership information`, PID 584** - Windows could not identify the program. This occurs with protected system processes, even when running with administrator privileges.
+**Port 49686, `[lsass.exe]`, PID 592** - The process responsible for authenticating users during Windows login. **Security note:** It stores authentication credentials in memory, making it a common target for attackers.
+
+Ports 49669, 49670, and 49686 fall within the 49152–65535 range, from which Windows dynamically assigns ports; therefore, these numbers may change after a system restart.
+
+**`10.10.230.237:22` ↔ `10.11.81.126:53486`, `ESTABLISHED`, PID 2116** - An active SSH connection: the computer at `10.11.81.126` is connected to port 22 on this machine. `53486` is a temporary (ephemeral) port selected on the connecting side.
+
+**Security Usage**
+
+This command helps identify suspicious activity. Look for:
+- A port in the `LISTENING` state that you do not recognize.
+- An `ESTABLISHED` connection to an unknown address. - Software that is not supposed to communicate over the network.
+         
 ---
 
 ## Task 4: File and Disk Management
