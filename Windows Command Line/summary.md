@@ -363,7 +363,8 @@ Ports 49669, 49670, and 49686 fall within the 49152–65535 range, from which Wi
 
 This command helps identify suspicious activity. Look for:
 - A port in the `LISTENING` state that you do not recognize.
-- An `ESTABLISHED` connection to an unknown address. - Software that is not supposed to communicate over the network.
+- An `ESTABLISHED` connection to an unknown address.
+- Software that is not supposed to communicate over the network.
          
 ---
 
