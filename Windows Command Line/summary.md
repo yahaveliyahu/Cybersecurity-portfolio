@@ -368,7 +368,7 @@ This command helps identify suspicious activity. Look for:
          
 ---
 
-## Task 4: File and Disk Management
+## File and Disk Management
 
 ### Working With Directories
 
@@ -405,6 +405,9 @@ copy *.md C:\Markdown
 ```
 
 ### Practice
+
+<img width="393" height="723" alt="Practice" src="https://github.com/user-attachments/assets/0a7ba06d-5772-43ea-a6db-fdd2aa874fb6" />
+
 I used `cd`, `dir`, and `type` to navigate from the root of the C drive, locate a file, and read its contents.
 
 ---
