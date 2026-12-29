@@ -437,24 +437,198 @@ All available filters can be viewed with `tasklist /?`.
 
 ---
 
-## Task 6: Conclusion
+## Conclusion
 
 ### Additional Commands
 
+1. `chkdsk`- checks a drive for errors and can also repair them. It requires administrator privileges.
+
+**What it checks**
+- **File system:** The structure Windows uses to keep track of which files are on the drive, their names, and where each one is stored. This record can become corrupted—for example, if the computer shuts down while data is being written.
+- **Bad sectors:** A sector is a small storage unit on a drive. A "bad sector" is one that can no longer be reliably read from or written to. This check is performed only when the `/r` flag is used.
+
+**How ​​to use it** \
+Check only:
+
+```
+chkdsk C:
+```
+
+`chkdsk`: The command that checks the drive. \
+`C:`: The drive being checked.
+
+This displays any errors found but does not perform any repairs.
+
+Repairing errors:
+
+```
+chkdsk C: /f
+```
+
+`/f`: Fixes errors in the file system.
+
+Repairing errors and searching for bad sectors:
+
+```
+chkdsk C: /r
+```
+
+`/r`: Locates bad sectors and attempts to recover data from them. This includes all the functions of `/f` and can take several hours on a large drive.
+
+**When to use it**
+- Files fail to open, or you receive a message stating that they are corrupted.
+- The computer has shut down unexpectedly.
+- The computer is running very slowly or freezes when accessing files.
+
+**How ​​does `chkdsk` repair a drive?**
+`chkdsk` does not physically repair the drive. Instead, it repairs the **record** of the files and marks damaged areas so that they are no longer used.
+
+NTFS, the standard Windows file system, contains a table called the **MFT**. Every file and folder has an entry in this table, detailing its name, size, and location on the drive. `chkdsk` compares these various records to identify any inconsistencies.
+
+**What the `/f` flag repairs**
+
+The check is performed in three stages:
+
+1. **File records:** It verifies that every entry in the MFT is valid. If an entry is damaged beyond repair, it is deleted—which may result in the loss of the associated file.
+2. **Folders:** It ensures that the contents listed within each folder match the MFT. 
+- If a folder lists a file that has no corresponding MFT entry, the name is removed from the folder. 
+- If an MFT entry exists for a file, but the file does not appear in any folder, `chkdsk` attempts to restore it to its proper location. If that is not possible, it saves the file into a folder named `found.000`.
+3. **Permissions:** It checks the records that determine who is authorized to access each file.
+
+It also corrects the records regarding free space—for example, by identifying areas marked as "occupied" even though no file is actually using them. 
+
+**What `/r` Adds**
+
+4. **Reads the areas where files are stored.**
+5. **Reads the free space.**
+
+When it encounters a sector that cannot be read:
+- It recovers any data that is still readable and moves it to a healthy area.
+- It marks the area as defective, so Windows will no longer store data there.
+- Data that cannot be read is lost.
+
+**What It Cannot Do**
+
+- **Fix physical damage.** The sector remains defective; it is simply taken out of use. If an increasing number of defective sectors appear, you should back up your data and replace the drive.
+- **Restore destroyed content.** The goal is to ensure the file system records are intact; consequently, a file might still appear after the repair, but it could be incomplete or fail to open.
+
+2. `driverquery` displays a list of the drivers (device drivers) installed on the computer.
+
+A **driver** is software that enables Windows to communicate with a hardware component, such as a graphics card, printer, or network adapter. Windows sends a general request—for example, "print"—and the driver translates it into instructions that the specific component understands. There are also drivers that are not related to hardware, such as those for antivirus software.
+
+**Basic Usage**
+
+```
+`driverquery`
+```
+
+Example output:
+
+```text
+Module Name  Display Name           Driver Type   Link Date
+============ ====================== ============= ======================
+disk         Disk Driver            Kernel        5/12/2021 3:14:07 AM
+Ntfs         Ntfs                   File System   8/3/2021 9:20:11 PM
+```
+
+**Explanation of the output:**
+- **`Module Name`**: The short name of the driver.
+- **`Display Name`**: The full name.
+- **`Driver Type`**: The type. `Kernel` refers to a driver that runs in the kernel—the core part of Windows that has full access to hardware and memory. `File System` refers to a driver that handles the file system.
+- **`Link Date`**: The date the driver file was built by the manufacturer (not the installation date). For some drivers, this date may be missing or appear illogical.
+
+**Useful Parameters**
+
+```
+`driverquery /v`
+```
+
+`/v`: Displays more details, such as whether the driver is currently running and the location of its file.
+
+```
+`driverquery /si`
+```
+
+`/si`: Displays information regarding the digital signature. A signature makes it possible to verify who published the driver and to ensure that the file has not been altered since.
+
+```text
+DeviceName                     InfName       IsSigned Manufacturer
+============================== ============= ======== =========================
+Disk drive                     disk.inf      TRUE     (Standard disk drives)
+Example USB Device             oem12.inf     FALSE    Example Company
+```
+
+**Explanation of the output:**
+- `DeviceName`: The name of the device that the driver operates.
+- `InfName`: The name of the INF file—a text file containing instructions that Windows uses to install the driver. A filename beginning with "oem" typically indicates a driver that was added to Windows after the initial installation, rather than one that came pre-installed.
+- `IsSigned`: Indicates whether the driver has a digital signature. `TRUE` means it does, while `FALSE` means no signature was found.
+- `Manufacturer`: The manufacturer.
+
+**In the example:** The driver in the first row has a signature, whereas the driver in the second row does not. Therefore, it is worth investigating the second one: who is the manufacturer, and where was the driver installed from?
+A `FALSE` value does not prove that the driver is malicious; rather, it means that—lacking a signature—it is impossible to verify who published it or to confirm that it has not been altered.
+
+**When to use it**
+
+- **Troubleshooting:** If a component is not working or the computer crashes (showing a "blue screen"), you can use this to check whether a driver is present, active, or outdated.
+- **Security:** To search for unsigned or unrecognized drivers. A malicious driver operating at the kernel level can gain near-total control over the computer and remain hidden from antivirus software.
+
+**This command only displays information. To update or remove a driver, use Device Manager.**
+
+3. `sfc /scannow` checks the integrity of Windows system files and replaces any corrupted files with healthy copies. **It requires running CMD as an administrator.**
+
+- `sfc`: Short for "System File Checker"—the tool used to verify system files.
+- `/scannow`: Scans all protected system files and repairs them whenever possible.
+
+**System files** are the files Windows requires to function. They can become corrupted due to sudden shutdowns, failed updates, disk errors, or malicious software.
+
+**How ​​the repair process works**
+
+1. Windows stores copies of system files in the `C:\Windows\WinSxS` folder.
+2. The command verifies whether each file matches its original, correct version.
+3. If a file has been altered or is missing, it is replaced using a copy from that folder.
+
+The scan typically takes anywhere from a few minutes to half an hour. Do not close the window while the process is running.
+
+**Possible Results**
+
+| Message | Meaning |
+|---|---|
+| `did not find any integrity violations` | All files are intact. |
+| `found corrupt files and successfully repaired them` | Corrupted files were found and repaired. It is recommended to restart your computer. |
+| `found corrupt files but was unable to fix some of them` | Some files could not be repaired—likely because the backup copies are also corrupted. |
+| `could not perform the requested operation` | The scan failed to execute. | You can try again in Safe Mode—a mode in which Windows loads using only the essential components. |
+
+**If the repair was unsuccessful**
+
+First, repair the system files themselves:
+
+`DISM /Online /Cleanup-Image /RestoreHealth`
+
+- `DISM`: A tool for maintaining the Windows installation.
+- `/Online`: Operates on the currently running instance of Windows. This has **nothing** to do with the internet.
+- `/Cleanup-Image`: Performs checks and repairs on the installation.
+- `/RestoreHealth`: Identifies corrupted files and replaces them—typically by downloading fresh copies via Windows Update.
+
+Afterward, run `sfc /scannow` again.
+
+**Difference from `chkdsk`**
+
+- `chkdsk` checks the **drive** (disk): it examines the file system (file records) and checks for bad sectors.
+- `sfc` checks the **Windows system files themselves**. It does not repair other software or personal files.
+
+If you suspect an issue with the disk, run `chkdsk` first; a damaged disk could re-corrupt files that have already been repaired.
+
 | Command | Purpose |
 |---|---|
-| `chkdsk` | Checks the file system and disk volumes for errors and bad sectors |
-| `driverquery` | Displays the installed device drivers |
-| `sfc /scannow` | Scans system files for corruption and repairs them if possible |
 | `shutdown /s` | Shuts down the computer |
 | `shutdown /r` | Restarts the computer |
 | `shutdown /a` | Aborts a scheduled shutdown or restart |
 
 ### Useful Techniques
 - `command /?` – Displays the help page of most commands
-- `more file.txt` – Displays a text file page by page
-- `some_command | more` – Displays long command output page by page
-- `echo Hello > hello.txt` – Creates a small text file, which can be read with `type hello.txt`
+- `echo Hello > hello.txt` – Creates a new file; if the file already exists, it deletes all its content and overwrites it.
+- `echo World >> hello.txt` - Adds the new text on a new line at the end of the file, while preserving everything already written in it.
+- **Opening a text editor (similar to gedit on Linux):** Type `notepad hello.txt` – this command will open Windows Notepad with the file, allowing you to edit it freely and save your changes.
 
 ---
 
